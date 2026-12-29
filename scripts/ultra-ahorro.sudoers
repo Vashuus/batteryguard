@@ -1,0 +1,6 @@
+# Guardia de Energía: permite a cualquier usuario del sistema ejecutar
+# únicamente el helper de Ultra Ahorro (Rescate) como root sin contraseña.
+# Sin comodines ni argumentos extra; el helper comprueba root y gestiona
+# el archivo de estado /var/lib/guardia-energia/rescate.state.
+# Instalado por scripts/ultra-ahorro-helper.sh con modo 0440.
+ALL ALL=(root) NOPASSWD: /usr/local/sbin/ultra-ahorro

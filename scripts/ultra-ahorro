@@ -1,0 +1,251 @@
+#!/usr/bin/env bash
+# Guardia de Energía - helper "Ultra ahorro (Rescate)"
+# Instalar en: /usr/local/sbin/ultra-ahorro (root:root, 0755)
+#
+# Este script aplica medidas agresivas de ahorro para maximizar la autonomía.
+# Debe ejecutarse como root. La app lo invoca mediante pkexec o flatpak-spawn --host.
+#
+# Acciones (mejor esfuerzo, según hardware disponible):
+#  - Limita CPU al 30% y desactiva turbo boost
+#  - Baja brillo al 20%
+#  - Pausa indexadores (balooctl, tracker3) si existen
+#  - Detiene Akonadi si existe (usuario real)
+#  - Apaga Bluetooth
+#  - Activa perfil de ahorro de energía (powerprofilesctl) si existe
+#  - Guarda estado para restaurar al desactivar
+
+set -euo pipefail
+
+STATE_DIR="/var/lib/guardia-energia"
+STATE_FILE="$STATE_DIR/rescate.state"
+
+log() { echo "[ultra-ahorro] $*" >&2; }
+
+have() { command -v "$1" >/dev/null 2>&1; }
+
+require_root() {
+  if [[ ${EUID:-$(id -u)} -ne 0 ]]; then
+    echo "Error: se requieren privilegios de root (ejecuta: sudo $0 ${1:-toggle})." >&2
+    exit 1
+  fi
+}
+
+# Try to detect the desktop user (for user services like baloo/akonadi)
+desktop_user() {
+  local u
+  u="${SUDO_USER:-}"
+  if [[ -z "$u" && -n "${PKEXEC_UID:-}" ]]; then
+    u=$(id -nu "$PKEXEC_UID" 2>/dev/null || true)
+  fi
+  if [[ -z "$u" ]]; then
+    u=$(loginctl list-sessions --no-legend 2>/dev/null | awk '{print $3; exit}' || true)
+  fi
+  echo "${u:-}"
+}
+
+run_as_user() {
+  local u="$1"; shift
+  if [[ -z "$u" ]]; then return 0; fi
+  if have runuser; then
+    runuser -u "$u" -- "$@" || true
+  else
+    su -l "$u" -c "$(printf '%q ' "$@")" || true
+  fi
+}
+
+save_state() {
+  mkdir -p "$STATE_DIR"
+  {
+    echo "ACTIVE=1"
+    # brightness
+    if [[ -d /sys/class/backlight ]]; then
+      for b in /sys/class/backlight/*; do
+        [[ -e "$b/brightness" ]] || continue
+        echo "BRIGHTNESS_$(basename "$b")=$(cat "$b/brightness" 2>/dev/null || echo "")"
+      done
+    fi
+    # turbo
+    if [[ -e /sys/devices/system/cpu/intel_pstate/no_turbo ]]; then
+      echo "INTEL_NO_TURBO=$(cat /sys/devices/system/cpu/intel_pstate/no_turbo)"
+    fi
+    if [[ -e /sys/devices/system/cpu/cpufreq/boost ]]; then
+      echo "CPU_BOOST=$(cat /sys/devices/system/cpu/cpufreq/boost)"
+    fi
+    # cpu max freq (percent) marker - we store governor/max freq per cpu
+    for cpu in /sys/devices/system/cpu/cpu[0-9]*; do
+      [[ -e "$cpu/cpufreq/scaling_max_freq" ]] || continue
+      echo "MAXFREQ_$(basename "$cpu")=$(cat "$cpu/cpufreq/scaling_max_freq")"
+      echo "GOV_$(basename "$cpu")=$(cat "$cpu/cpufreq/scaling_governor" 2>/dev/null || echo "")"
+    done
+    # power profile
+    if have powerprofilesctl; then
+      echo "PPD_PROFILE=$(powerprofilesctl get 2>/dev/null || echo "")"
+    fi
+    # bluetooth
+    if have rfkill; then
+      # record whether bluetooth was soft blocked (0 = not blocked)
+      local bt
+      bt=$(rfkill list bluetooth 2>/dev/null | awk '/Soft blocked:/{print $3; exit}' || true)
+      echo "BT_SOFT_BLOCKED=${bt:-no}"
+    fi
+  } > "$STATE_FILE"
+}
+
+load_state() {
+  [[ -f "$STATE_FILE" ]] || return 1
+  # shellcheck disable=SC1090
+  source "$STATE_FILE"
+  return 0
+}
+
+apply_rescate() {
+  local user
+  user=$(desktop_user)
+  save_state
+
+  # CPU: limit max freq to ~30% of max (best effort) and disable turbo
+  for cpu in /sys/devices/system/cpu/cpu[0-9]*; do
+    if [[ -e "$cpu/cpufreq/scaling_max_freq" && -e "$cpu/cpufreq/cpuinfo_min_freq" && -e "$cpu/cpufreq/cpuinfo_max_freq" ]]; then
+      minf=$(cat "$cpu/cpufreq/cpuinfo_min_freq")
+      maxf=$(cat "$cpu/cpufreq/cpuinfo_max_freq")
+      # 30% of range above min
+      target=$(( minf + (maxf - minf) * 30 / 100 ))
+      echo "$target" > "$cpu/cpufreq/scaling_max_freq" 2>/dev/null || true
+    fi
+    # prefer powersave governor
+    if [[ -e "$cpu/cpufreq/scaling_governor" ]]; then
+      echo "powersave" > "$cpu/cpufreq/scaling_governor" 2>/dev/null || true
+    fi
+  done
+
+  # Disable turbo/boost
+  if [[ -e /sys/devices/system/cpu/intel_pstate/no_turbo ]]; then
+    echo 1 > /sys/devices/system/cpu/intel_pstate/no_turbo 2>/dev/null || true
+  fi
+  if [[ -e /sys/devices/system/cpu/cpufreq/boost ]]; then
+    echo 0 > /sys/devices/system/cpu/cpufreq/boost 2>/dev/null || true
+  fi
+
+  # Brightness to 20%
+  for b in /sys/class/backlight/*; do
+    [[ -e "$b/brightness" && -e "$b/max_brightness" ]] || continue
+    max=$(cat "$b/max_brightness" 2>/dev/null || echo 0)
+    if [[ "$max" -gt 0 ]]; then
+      target=$(( max * 20 / 100 ))
+      [[ "$target" -lt 1 ]] && target=1
+      echo "$target" > "$b/brightness" 2>/dev/null || true
+    fi
+  done
+
+  # Pause indexers
+  if have balooctl6; then run_as_user "$user" balooctl6 suspend || true; fi
+  if have balooctl; then run_as_user "$user" balooctl suspend || true; fi
+  if have tracker3; then run_as_user "$user" tracker3 daemon -k || true; fi
+
+  # Akonadi (KDE PIM)
+  if have akonadictl; then run_as_user "$user" akonadictl stop || true; fi
+
+  # Bluetooth off
+  if have rfkill; then rfkill block bluetooth 2>/dev/null || true; fi
+  if have bluetoothctl; then bluetoothctl power off >/dev/null 2>&1 || true; fi
+
+  # Power profile
+  if have powerprofilesctl; then powerprofilesctl set power-saver 2>/dev/null || true; fi
+
+  echo "active"
+}
+
+restore_rescate() {
+  local user
+  user=$(desktop_user)
+  if ! load_state; then
+    echo "inactive"
+    return 0
+  fi
+
+  # CPU freqs/governors
+  for cpu in /sys/devices/system/cpu/cpu[0-9]*; do
+    name=$(basename "$cpu")
+    var="MAXFREQ_${name}"
+    if [[ -n "${!var:-}" && -e "$cpu/cpufreq/scaling_max_freq" ]]; then
+      echo "${!var}" > "$cpu/cpufreq/scaling_max_freq" 2>/dev/null || true
+    fi
+    gvar="GOV_${name}"
+    if [[ -n "${!gvar:-}" && -e "$cpu/cpufreq/scaling_governor" ]]; then
+      echo "${!gvar}" > "$cpu/cpufreq/scaling_governor" 2>/dev/null || true
+    fi
+  done
+
+  # Turbo/boost
+  if [[ -n "${INTEL_NO_TURBO:-}" && -e /sys/devices/system/cpu/intel_pstate/no_turbo ]]; then
+    echo "$INTEL_NO_TURBO" > /sys/devices/system/cpu/intel_pstate/no_turbo 2>/dev/null || true
+  fi
+  if [[ -n "${CPU_BOOST:-}" && -e /sys/devices/system/cpu/cpufreq/boost ]]; then
+    echo "$CPU_BOOST" > /sys/devices/system/cpu/cpufreq/boost 2>/dev/null || true
+  fi
+
+  # Brightness restore
+  for b in /sys/class/backlight/*; do
+    name=$(basename "$b")
+    var="BRIGHTNESS_${name}"
+    if [[ -n "${!var:-}" && -e "$b/brightness" ]]; then
+      echo "${!var}" > "$b/brightness" 2>/dev/null || true
+    fi
+  done
+
+  # Indexers resume
+  if have balooctl6; then run_as_user "$user" balooctl6 resume || true; fi
+  if have balooctl; then run_as_user "$user" balooctl resume || true; fi
+  # tracker3 restarts on demand; don't force start
+
+  # Akonadi start
+  if have akonadictl; then run_as_user "$user" akonadictl start || true; fi
+
+  # Bluetooth restore
+  if [[ "${BT_SOFT_BLOCKED:-}" == "no" ]]; then
+    if have rfkill; then rfkill unblock bluetooth 2>/dev/null || true; fi
+  fi
+
+  # Power profile restore
+  if [[ -n "${PPD_PROFILE:-}" ]] && have powerprofilesctl; then
+    powerprofilesctl set "$PPD_PROFILE" 2>/dev/null || true
+  fi
+
+  rm -f "$STATE_FILE"
+  echo "inactive"
+}
+
+status_rescate() {
+  if [[ -f "$STATE_FILE" ]]; then
+    echo "active"
+  else
+    echo "inactive"
+  fi
+}
+
+cmd="${1:-status}"
+case "$cmd" in
+  on|enable|start)
+    require_root "$cmd"
+    apply_rescate
+    ;;
+  off|disable|stop)
+    require_root "$cmd"
+    restore_rescate
+    ;;
+  toggle)
+    require_root "$cmd"
+    if [[ -f "$STATE_FILE" ]]; then
+      restore_rescate
+    else
+      apply_rescate
+    fi
+    ;;
+  status)
+    status_rescate
+    ;;
+  *)
+    echo "Uso: $0 {status|toggle|on|off}" >&2
+    exit 2
+    ;;
+esac
