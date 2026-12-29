@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>io.github.vashuus.GuardiaEnergia</id>
+  <name>Energy Guardian</name>
+  <name xml:lang="es">Guardia de Energía</name>
+  <name xml:lang="zh_CN">能量卫士</name>
+  <summary>Monitor your laptop battery and understand power usage</summary>
+  <summary xml:lang="es">Cuida la batería de tu laptop y entiende su consumo</summary>
+  <summary xml:lang="zh_CN">监控笔记本电池并了解电源使用情况</summary>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>GPL-3.0-or-later</project_license>
+  <developer id="io.github.vashuus">
+    <name>Vashuus</name>
+  </developer>
+  <launchable type="desktop-id">io.github.vashuus.GuardiaEnergia.desktop</launchable>
+  <description>
+    <p>
+      Energy Guardian is a Linux laptop app that shows real battery status and live power usage.
+      It helps you make quick decisions when you depend on battery, for example during outages or while mobile.
+    </p>
+    <p xml:lang="es">
+      Guardia de Energía es una aplicación para laptops Linux que muestra el estado real de la
+      batería y el consumo de energía en vivo. Está pensada para ayudarte a tomar decisiones
+      rápidas cuando dependes de la batería, por ejemplo durante apagones o trabajo en movilidad.
+    </p>
+    <p xml:lang="zh_CN">
+      能量卫士是一款 Linux 笔记本应用，可显示真实电池状态和实时功耗。
+      当你依赖电池时（例如停电或移动办公），它可以帮助你快速做出决策。
+    </p>
+  </description>
+  <categories>
+    <category>Utility</category>
+    <category>System</category>
+    <category>Monitor</category>
+  </categories>
+  <keywords>
+    <keyword>battery</keyword>
+    <keyword>power</keyword>
+    <keyword>energy</keyword>
+    <keyword>autonomy</keyword>
+    <keyword>laptop</keyword>
+    <keyword>consumption</keyword>
+    <keyword>batería</keyword>
+    <keyword>energía</keyword>
+    <keyword>autonomía</keyword>
+    <keyword>consumo</keyword>
+    <keyword>电池</keyword>
+    <keyword>电源</keyword>
+    <keyword>续航</keyword>
+  </keywords>
+  <content_rating type="oars-1.1"/>
+  <url type="homepage">https://github.com/Vashuus/batteryguard</url>
+  <url type="bugtracker">https://github.com/Vashuus/batteryguard/issues</url>
+  <url type="vcs-browser">https://github.com/Vashuus/batteryguard</url>
+  <provides>
+    <binary>guardia-energia</binary>
+  </provides>
+  <screenshots>
+    <!-- Screenshots are required by Flathub before submission.
+         Capture real application screenshots (at least 1, recommended 2-3 showing the main
+         view and battery analysis) and add <screenshot> entries with valid hosted image URLs
+         (or relative image files shipped with the metainfo) here. Do not use placeholder URLs. -->
+  </screenshots>
+</component>

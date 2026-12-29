@@ -1,0 +1,45 @@
+app-id: io.github.vashuus.GuardiaEnergia
+runtime: org.gnome.Platform
+runtime-version: '47'
+sdk: org.gnome.Sdk
+command: guardia-energia
+
+finish-args:
+  - --share=ipc
+  - --socket=fallback-x11
+  - --socket=wayland
+  - --device=dri
+  # UPower / PowerProfiles on the system bus
+  - --socket=system-bus
+  - --system-talk-name=org.freedesktop.UPower
+  - --system-talk-name=net.hadess.PowerProfiles
+  - --system-talk-name=org.freedesktop.UPower.PowerProfiles
+  # Allow flatpak-spawn --host to invoke the system helper (ultra-ahorro)
+  - --talk-name=org.freedesktop.Flatpak
+  # Read battery info from sysfs
+  - --filesystem=/sys/class/power_supply:ro
+
+modules:
+  - name: python3-psutil
+    buildsystem: simple
+    build-commands:
+      - pip3 install --verbose --exists-action=i --no-index --find-links="file://${PWD}"
+        --prefix=${FLATPAK_DEST} psutil --no-build-isolation
+    sources:
+      - type: file
+        url: https://files.pythonhosted.org/packages/source/p/psutil/psutil-6.1.1.tar.gz
+        sha256: cf8496728c18f2d0b45198f06895be52f36611711746b7f30c464b422b50e2f5
+
+  - name: guardia-energia
+    buildsystem: simple
+    build-commands:
+      - pip3 install --verbose --no-index --no-build-isolation --prefix=${FLATPAK_DEST} .
+      - install -Dm644 data/io.github.vashuus.GuardiaEnergia.desktop
+        /app/share/applications/io.github.vashuus.GuardiaEnergia.desktop
+      - install -Dm644 data/io.github.vashuus.GuardiaEnergia.metainfo.xml
+        /app/share/metainfo/io.github.vashuus.GuardiaEnergia.metainfo.xml
+      - install -Dm644 data/icons/hicolor/scalable/apps/io.github.vashuus.GuardiaEnergia.svg
+        /app/share/icons/hicolor/scalable/apps/io.github.vashuus.GuardiaEnergia.svg
+    sources:
+      - type: dir
+        path: ..

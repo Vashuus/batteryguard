@@ -1,0 +1,17 @@
+[Desktop Entry]
+Type=Application
+Name=Energy Guardian
+Name[es]=Guardia de Energía
+Name[zh_CN]=能量卫士
+GenericName=Battery monitor
+GenericName[es]=Monitor de batería
+GenericName[zh_CN]=电池监视器
+Comment=Monitor your laptop battery and power usage
+Comment[es]=Monitoriza la batería y el consumo de energía de tu laptop
+Comment[zh_CN]=监控笔记本电池和电源使用情况
+Exec=guardia-energia
+Icon=io.github.vashuus.GuardiaEnergia
+Terminal=false
+Categories=Utility;GTK;
+Keywords=battery;power;energy;consumption;autonomy;laptop;watts;batería;energía;consumo;autonomía;电池;电源;能耗;
+StartupNotify=true
