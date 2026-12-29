@@ -37,7 +37,7 @@ English, Spanish and Chinese UI
 2. With the current energy (Wh) and average discharge rate (W), it estimates **time remaining until 5%** and **until 0%**, shown as the big number at the top. When plugged in, it shows charging status and estimated time to full instead.
 3. A second timer (every **3 seconds**) samples CPU usage per process with `psutil` and multiplies each process's CPU share by the current system discharge power. This is an **estimate**, not per-process hardware measurement.
 4. Power profiles are read from and written to `power-profiles-daemon` when available.
-5. **Ultra Rescue** is opt-in: the app calls a separate root-owned helper (`/usr/local/sbin/ultra-ahorro`) that applies aggressive power-saving tweaks and saves the previous state so everything can be restored.
+5. **Ultra Rescue** is opt-in: the app calls a small root-owned Rust helper (`/usr/local/sbin/ultra-ahorro`) that applies supported power-saving tweaks and saves the previous state for restoration.
 
 > The process "W" column is an estimate derived from CPU share and total battery power, **not** a real per-process watt measurement.
 
@@ -53,7 +53,7 @@ English, Spanish and Chinese UI
 | **Battery source** | `UPower` on the system D-Bus (`org.freedesktop.UPower`); standalone sysfs fallback in `/sys/class/power_supply` |
 | **Power profiles** | Optional: `power-profiles-daemon` (`net.hadess.PowerProfiles`, also checks `org.freedesktop.UPower.PowerProfiles`). Without it, the profile selector is disabled. |
 | **Process list** | Requires access to `/proc` via `psutil`; disabled inside the Flatpak sandbox (host `/proc` is not visible). |
-| **Ultra Rescue** | Optional: requires installing `scripts/ultra-ahorro` as root plus the NOPASSWD sudoers rule. Uses `/sys` CPU/backlight, `rfkill`, `powerprofilesctl` and, if installed, `balooctl`/`tracker3`/`akonadictl`. |
+| **Ultra Rescue** | Optional: requires building `helper-rs/` as the normal user and installing it with `scripts/ultra-ahorro-helper.sh`. Uses available CPU/backlight sysfs controls, `rfkill` and `powerprofilesctl`; desktop applications are not stopped. |
 | **Verified host** | Linux x86_64 · Python 3.15 · GTK 4.24 · libadwaita 1.10 |
 
 **AppImage note:** the AppImage bundles the app code, `psutil`, GTK4/libadwaita libraries and GI typelibs, but uses the **host Python 3 + PyGObject** and host GSettings schemas, so it needs an ABI-compatible Linux host (like the verified one above).
@@ -105,19 +105,23 @@ flatpak run io.github.vashuus.GuardiaEnergia
 The app itself never needs root. To enable the Ultra Rescue switch:
 
 ```bash
+cargo build --release --locked --manifest-path helper-rs/Cargo.toml
 sudo ./scripts/ultra-ahorro-helper.sh install
 ```
 
 This installs:
 
-- `/usr/local/sbin/ultra-ahorro` → limits CPU max frequency to ~30% of the range, sets `powersave` governor, disables turbo/boost, lowers brightness to 20%, suspends Baloo/Tracker and stops Akonadi if present, blocks Bluetooth, and sets the `power-saver` profile. It saves the previous values and restores them when disabled.
-- `/etc/sudoers.d/guardia-energia` → NOPASSWD rule for that exact binary so the unprivileged app can toggle it.
+- `/usr/local/sbin/ultra-ahorro` → limits supported CPU policies, disables turbo/boost when available, lowers brightness to 20%, blocks Bluetooth and selects the `power-saver` profile. It saves previous values in `/var/lib/guardia-energia/rescate.state` and keeps that state if restoration is incomplete.
+- `/etc/sudoers.d/guardia-energia` → NOPASSWD rules for only the helper's `on` and `off` operations. Status remains unprivileged.
+
+The installer first asks an existing helper to restore its saved state before replacing it. It does not compile code as root. User applications and indexers are intentionally left running because their previous state cannot be reliably restored across desktop sessions.
 
 Manual check:
 
 ```bash
 /usr/local/sbin/ultra-ahorro status
-sudo -n /usr/local/sbin/ultra-ahorro toggle
+sudo -n /usr/local/sbin/ultra-ahorro on
+sudo -n /usr/local/sbin/ultra-ahorro off
 ```
 
 To remove both: `sudo ./scripts/ultra-ahorro-helper.sh uninstall`.
@@ -164,7 +168,8 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for details.
 ├── docs/                  # architecture & technology rationale
 ├── flatpak/               # Flathub manifest
 ├── packaging/             # AppImage build recipe + AppRun
-├── scripts/               # Ultra Rescue helper, installer, sudoers rule
+├── scripts/               # Ultra Rescue installer and sudoers rule
+├── helper-rs/             # Minimal privileged Rust helper
 ├── src/guardia_energia/
 │   ├── app.py             # GTK4/libadwaita UI + refresh loops
 │   ├── core/              # i18n-free system logic (battery, power, processes, ultra)

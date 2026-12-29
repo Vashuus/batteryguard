@@ -9,9 +9,11 @@ From the repository root:
 ```bash
 # Unit + static tests (no external test runner required)
 PYTHONPATH=src python3 -m unittest discover -s tests -v
+cargo test --locked --manifest-path helper-rs/Cargo.toml
+cargo fmt --check --manifest-path helper-rs/Cargo.toml
 
 # Syntax check for shell scripts
-bash -n scripts/ultra-ahorro scripts/ultra-ahorro-helper.sh packaging/build-appimage.sh packaging/AppRun
+bash -n scripts/ultra-ahorro-helper.sh packaging/build-appimage.sh packaging/AppRun
 
 # Build a testable AppImage
 bash packaging/build-appimage.sh

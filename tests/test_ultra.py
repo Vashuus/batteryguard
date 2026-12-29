@@ -1,8 +1,7 @@
-import inspect
 import os
 import subprocess
 import unittest
-from unittest.mock import MagicMock, patch
+from unittest.mock import patch
 
 from guardia_energia.core import ultra as u
 
@@ -14,15 +13,8 @@ def _completed(stdout="", stderr="", returncode=0):
 
 
 def _call_base_cmd(action):
-    """Call _helper_base_cmd (toggle/root command) tolerant to signature changes."""
-    try:
-        sig = inspect.signature(u._helper_base_cmd)
-        params = list(sig.parameters.values())
-    except (TypeError, ValueError):
-        params = []
-    if params:
-        return u._helper_base_cmd(action)
-    return u._helper_base_cmd()
+    """Build a command for an explicit root-only action."""
+    return u._helper_base_cmd(action)
 
 
 def _status_cmd():
@@ -52,13 +44,13 @@ class TestUltra(unittest.TestCase):
         self.assertTrue(st.active is False)
 
     def test_status_state_file_fallback(self):
-        # When helper execution fails, fallback to /var/lib/guardia-energia/rescue.state
+        # When helper execution fails, read the legacy state marker.
         import io
 
         with patch.object(u, "_run", side_effect=OSError("helper failed")), \
              patch.object(u, "open", return_value=io.StringIO("ACTIVE=1\n"), create=True):
             st = u.get_status()
-        self.assertIn(u.STATE_FILE, ("/var/lib/guardia-energia/rescate.state", STATE_FILE))
+        self.assertEqual(u.STATE_FILE, STATE_FILE)
         self.assertTrue(st.active)
         self.assertEqual(st.error_code, "ok")
 
@@ -71,31 +63,58 @@ class TestUltra(unittest.TestCase):
         self.assertIsInstance(st.error_code, str)
         self.assertTrue(st.error_code)
 
-    def test_toggle_parses_active_inactive_and_error_code(self):
+    def test_unrecognized_helper_status_is_not_reported_as_inactive(self):
+        with patch.object(u, "_run", return_value=_completed("unexpected output\n")), \
+             patch.object(u, "_read_state_file", return_value=None):
+            st = u.get_status()
+        self.assertFalse(st.available)
+        self.assertEqual(st.error_code, "other")
+
+    def test_set_active_uses_explicit_commands_and_verifies_state(self):
         with patch.object(u, "_run", side_effect=[
-                 _completed("active\n"),
-                 _completed("active\n"),
-                 _completed("inactive\n"),
-                 _completed("inactive\n"),
-                 _completed("", "permission denied", returncode=1),
-                 _completed("inactive\n"),
-             ]):
-            st1 = u.toggle()
-            self.assertTrue(st1.active)
-            st2 = u.toggle()
-            self.assertFalse(st2.active)
-            st3 = u.toggle()
-            self.assertTrue(hasattr(st3, "error_code"))
-            self.assertIsInstance(st3.error_code, str)
+            _completed("active\n"),
+            _completed("active\n"),
+            _completed("inactive\n"),
+            _completed("inactive\n"),
+        ]) as run:
+            active = u.set_active(True)
+            inactive = u.set_active(False)
+        self.assertTrue(active.active)
+        self.assertEqual(active.error_code, "ok")
+        self.assertFalse(inactive.active)
+        self.assertEqual(inactive.error_code, "ok")
+        self.assertEqual(run.call_args_list[0][0][0][-1], "on")
+        self.assertEqual(run.call_args_list[2][0][0][-1], "off")
+
+    def test_set_active_reports_partial_application(self):
+        with patch.object(u, "_run", side_effect=[
+            _completed("active\n", "brightness write failed", returncode=1),
+            _completed("active\n"),
+        ]):
+            status = u.set_active(True)
+        self.assertTrue(status.active)
+        self.assertEqual(status.error_code, "other")
+        self.assertIn("brightness write failed", status.message)
+
+    def test_set_active_reports_sudoers_denial(self):
+        with patch.object(u, "_run", side_effect=[
+            _completed("", "user is not allowed to execute this command", returncode=1),
+            _completed("inactive\n"),
+        ]):
+            status = u.set_active(True)
+        self.assertTrue(status.available)
+        self.assertFalse(status.active)
+        self.assertEqual(status.error_code, "not_authorized")
 
     def test_helper_base_cmd_sudo_policy(self):
         with patch.object(u.os.path, "exists", return_value=True), \
              patch.object(u.shutil, "which", return_value="/usr/bin/sudo"), \
              patch.object(u.os, "geteuid", return_value=1000, create=True):
             status_cmd = _status_cmd()
-            toggle_cmd = _call_base_cmd("toggle")
+            action_cmd = _call_base_cmd("on")
         self.assertNotIn("sudo", status_cmd, "status must not require sudo")
-        self.assertIn("sudo", toggle_cmd, "toggle must use sudo")
+        self.assertIn("sudo", action_cmd, "state changes must use sudo")
+        self.assertEqual(action_cmd[-1], "on")
 
 
 if __name__ == "__main__":

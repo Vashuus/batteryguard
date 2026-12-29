@@ -1,15 +1,17 @@
 #!/usr/bin/env bash
-# Instalador del helper Ultra Ahorro (Rescate) para Guardia de Energía.
-# Ejecutar como root:
+# Ultra Rescue helper installer for Energy Guardian.
+# Run as root:
 #   sudo ./scripts/ultra-ahorro-helper.sh install
 #
-# Esto copia el helper a /usr/local/sbin/ultra-ahorro y la regla sudoers
-# a /etc/sudoers.d/guardia-energia.
+# Build the helper as a regular user before running this installer with sudo:
+#   cargo build --release --locked --manifest-path helper-rs/Cargo.toml
+# The installer only validates and installs the binary and sudoers rule.
 
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-SRC="$SCRIPT_DIR/ultra-ahorro"
+REPO_DIR="$SCRIPT_DIR/.."
+SRC="$REPO_DIR/helper-rs/target/release/ultra-ahorro"
 DEST="/usr/local/sbin/ultra-ahorro"
 SRC_SUDOERS="$SCRIPT_DIR/ultra-ahorro.sudoers"
 DEST_SUDOERS="/etc/sudoers.d/guardia-energia"
@@ -17,25 +19,38 @@ DEST_SUDOERS="/etc/sudoers.d/guardia-energia"
 case "${1:-install}" in
   install)
     if [[ ${EUID:-$(id -u)} -ne 0 ]]; then
-      echo "Ejecuta como root: sudo $0 install" >&2
+      echo "Run as root: sudo $0 install" >&2
+      exit 1
+    fi
+    if [[ ! -x "$SRC" ]]; then
+      echo "Error: helper binary not found: $SRC" >&2
+      echo "Build it without root: cargo build --release --locked --manifest-path helper-rs/Cargo.toml" >&2
+      exit 1
+    fi
+    visudo -cf "$SRC_SUDOERS"
+    if [[ -x "$DEST" ]] && ! "$DEST" off; then
+      echo "Error: could not restore the existing helper state; installation cancelled." >&2
       exit 1
     fi
     install -o root -g root -m 0755 "$SRC" "$DEST"
-    visudo -cf "$SRC_SUDOERS"
     install -o root -g root -m 0440 "$SRC_SUDOERS" "$DEST_SUDOERS"
-    echo "Instalado: $DEST y $DEST_SUDOERS"
-    echo "Prueba: sudo $DEST status"
+    echo "Installed: $DEST and $DEST_SUDOERS"
+    echo "Check status with: $DEST status"
     ;;
   uninstall)
     if [[ ${EUID:-$(id -u)} -ne 0 ]]; then
-      echo "Ejecuta como root: sudo $0 uninstall" >&2
+      echo "Run as root: sudo $0 uninstall" >&2
+      exit 1
+    fi
+    if [[ -x "$DEST" ]] && ! "$DEST" off; then
+      echo "Error: could not restore Ultra Rescue; the helper was not uninstalled." >&2
       exit 1
     fi
     rm -f "$DEST" "$DEST_SUDOERS"
-    echo "Eliminado: $DEST y $DEST_SUDOERS"
+    echo "Removed: $DEST and $DEST_SUDOERS"
     ;;
   *)
-    echo "Uso: $0 {install|uninstall}" >&2
+    echo "Usage: $0 {install|uninstall}" >&2
     exit 2
     ;;
 esac
