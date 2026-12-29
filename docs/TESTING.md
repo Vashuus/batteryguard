@@ -1,4 +1,4 @@
-# 🧪 Testing environment
+# Testing environment
 
 This is the machine and environment where Energy Guardian was tested. All checks below were run on this host.
 

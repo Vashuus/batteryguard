@@ -1,10 +1,10 @@
-# 🧰 Why these technologies?
+# Why these technologies?
 
 This document explains the actual technical choices behind Energy Guardian, and why each one fits this project. No roadmap items — only what the code uses today.
 
 ---
 
-## 🖼️ GTK 4 + libadwaita (UI)
+## GTK 4 + libadwaita (UI)
 
 **Used in:** `src/guardia_energia/app.py`
 
@@ -17,7 +17,7 @@ This document explains the actual technical choices behind Energy Guardian, and 
 
 ---
 
-## 🐍 Python 3 + PyGObject (`gi`)
+## Python 3 + PyGObject (`gi`)
 
 **Used in:** every Python module
 
@@ -29,7 +29,7 @@ This document explains the actual technical choices behind Energy Guardian, and 
 
 ---
 
-## 🔌 Direct D-Bus via Gio (no UPowerGlib typelib)
+## Direct D-Bus via Gio (no UPowerGlib typelib)
 
 **Used in:** `core/battery.py`, `core/power.py`
 
@@ -39,19 +39,19 @@ This document explains the actual technical choices behind Energy Guardian, and 
 
 ---
 
-## 🪫 UPower first, sysfs fallback
+## UPower first, sysfs fallback
 
 **Used in:** `core/battery.py`
 
 - UPower is the portable, normalized source: energy in Wh, percentage, state, cycles, voltage, time-to-empty/full, charge thresholds.
 - `/sys/class/power_supply` is used in two ways:
-  1. **Enrichment** of UPower devices (sysfs thresholds, `cycle_count`, `health`, `energy_full_design`, `current_now`/`power_now` when UPower values are missing).
-  2. **Standalone fallback** (`_sysfs_snapshot`) when UPower is unavailable or returns no devices: reads `type`, `present`, `status`, `energy_*` (µWh), `charge_*` (µAh), `voltage_now` (µV), `power_now` (µW), `current_now` (µA), `cycle_count`, `technology` and charge-control thresholds, converting them into the same `DeviceInfo` / `SystemSnapshot` structures.
+ 1. **Enrichment** of UPower devices (sysfs thresholds, `cycle_count`, `health`, `energy_full_design`, `current_now`/`power_now` when UPower values are missing).
+ 2. **Standalone fallback** (`_sysfs_snapshot`) when UPower is unavailable or returns no devices: reads `type`, `present`, `status`, `energy_*` (µWh), `charge_*` (µAh), `voltage_now` (µV), `power_now` (µW), `current_now` (µA), `cycle_count`, `technology` and charge-control thresholds, converting them into the same `DeviceInfo` / `SystemSnapshot` structures.
 - Keeping a single data model means the UI does not care where the numbers came from.
 
 ---
 
-## 🎚️ power-profiles-daemon
+## power-profiles-daemon
 
 **Used in:** `core/power.py`, `app.py` profile selector
 
@@ -60,23 +60,23 @@ This document explains the actual technical choices behind Energy Guardian, and 
 
 ---
 
-## 📈 `psutil` for the process list
+## `psutil` for the process list
 
 **Used in:** `core/processes.py`
 
 - Cross-platform, well-maintained way to enumerate PIDs, names, CPU percentages and send `terminate()` / `kill()`.
 - There is **no per-process energy counter in user-space Linux**, so the app computes an explicit best-effort estimate:
 
-  ```text
-  W_process ≈ (CPU_process / CPU_total) × W_system_discharge
-  ```
+ ```text
+ W_process ≈ (CPU_process / CPU_total) × W_system_discharge
+ ```
 
 - The estimate uses the battery discharge rate as `W_system_discharge` and is clearly labeled as an estimate in the UI.
 - Availability is checked at startup (`reason_code`: `ok`, `no_psutil`, `flatpak`, `no_pids`, `no_permission`, `other`). Inside the Flatpak sandbox the host `/proc` is not visible, so the feature is disabled with a friendly localized message rather than showing misleading sandbox-only processes.
 
 ---
 
-## 🚨 Bash helper + sudoers for Ultra Rescue
+## Bash helper + sudoers for Ultra Rescue
 
 **Used in:** `scripts/ultra-ahorro`, `scripts/ultra-ahorro-helper.sh`, `scripts/ultra-ahorro.sudoers`, `core/ultra.py`
 
@@ -88,7 +88,7 @@ This document explains the actual technical choices behind Energy Guardian, and 
 
 ---
 
-## 🌍 Custom i18n catalogs instead of gettext
+## Custom i18n catalogs instead of gettext
 
 **Used in:** `src/guardia_energia/i18n/`
 
@@ -101,7 +101,7 @@ This document explains the actual technical choices behind Energy Guardian, and 
 
 ---
 
-## 📦 Packaging choices
+## Packaging choices
 
 | Format | File | Why |
 | --- | --- | --- |
@@ -111,7 +111,7 @@ This document explains the actual technical choices behind Energy Guardian, and 
 
 ---
 
-## 🧪 `unittest` for tests
+## `unittest` for tests
 
 **Used in:** `tests/`
 
