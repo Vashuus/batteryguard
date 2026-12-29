@@ -25,7 +25,7 @@ This document explains the actual technical choices behind Energy Guardian, and 
 - `gi` gives direct access to GLib/Gio (`Gio.DBusConnection`, `Gio.DBusProxy`, `GLib.timeout_add_seconds`, `GLib.idle_add`, `GLib.Thread`) without compiling C code.
 - Python >= 3.10 is required for modern type-hint syntax used in the codebase.
 
-**Why not GJS / Rust / C?** The app is mostly I/O orchestration (D-Bus, sysfs, `/proc`, a shell helper) plus UI state. Python keeps iteration cheap while GTK/Gio still run natively.
+**Why not GJS / Rust / C?** The app is mostly I/O orchestration (D-Bus, sysfs, `/proc`, a privileged helper) plus UI state. Python keeps iteration cheap while GTK/Gio still run natively.
 
 ---
 
@@ -76,13 +76,15 @@ This document explains the actual technical choices behind Energy Guardian, and 
 
 ---
 
-## Bash helper + sudoers for Ultra Rescue
+## Rust helper + sudoers for Ultra Rescue
 
-**Used in:** `scripts/ultra-ahorro`, `scripts/ultra-ahorro-helper.sh`, `scripts/ultra-ahorro.sudoers`, `core/ultra.py`
+**Used in:** `helper-rs/`, `scripts/ultra-ahorro-helper.sh`, `scripts/ultra-ahorro.sudoers`, `core/ultra.py`
 
 - Real power tweaks (writing `/sys/devices/system/cpu/...`, `/sys/class/backlight/...`, `rfkill`, `powerprofilesctl`) require root. Running the whole GUI as root would be bad practice, so the app stays unprivileged and calls a small, auditable root helper.
-- The helper is plain Bash: no extra runtime, easy to inspect, `set -euo pipefail`, best-effort per-hardware actions, and **state saving** (`/var/lib/guardia-energia/rescate.state`) so disabling Rescue restores brightness, CPU limits, turbo, Bluetooth and the previous power profile.
-- `status` only reads the state file and does **not** require root; state-changing commands require root and a NOPASSWD sudoers rule limited to that exact binary.
+- Rust gives the privileged helper typed command parsing and structured state without shell evaluation. The installer consumes a user-built binary; it never runs Cargo as root.
+- The helper stores versioned state (`/var/lib/guardia-energia/rescate.state`) atomically, validates saved sysfs identifiers, and retains state if restoration fails. Legacy Bash state is parsed as plain key/value data, never sourced.
+- `status` does **not** require root. Sudoers permits only explicit `on` and `off` operations, rather than arbitrary helper arguments.
+- Desktop applications are not stopped: prior running/suspended state is not consistently observable or reversible across desktop environments.
 - `core/ultra.py` exposes a small `UltraStatus(available, active, message, detail, error_code)` contract so the UI can show localized errors without parsing English text.
 - In Flatpak, `flatpak-spawn --host` bridges to the host helper (permission granted in the manifest).
 

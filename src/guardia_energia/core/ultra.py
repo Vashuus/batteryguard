@@ -1,4 +1,4 @@
-"""Ultra Rescue mode toggle.
+"""Ultra Rescue mode control.
 
 The real power tweaks require root. We try to use the installed system helper.
 This module is best-effort and reports clear status/errors.
@@ -45,7 +45,7 @@ def _run(cmd: List[str], timeout: int = 25) -> subprocess.CompletedProcess:
 
 def _helper_cmd(with_sudo: bool) -> List[str]:
     # In Flatpak we must go through the host. Only actions need sudo -n;
-    # status just reads a world-readable state file.
+    # status checks the state marker without reading its root-only contents.
     if _is_flatpak():
         fs = _flatpak_spawn()
         if fs and os.path.exists("/.flatpak-info"):
@@ -66,13 +66,16 @@ def _helper_cmd(with_sudo: bool) -> List[str]:
     return base
 
 
-def _helper_base_cmd() -> List[str]:
-    """Comando para acciones que requieren root (toggle)."""
-    return _helper_cmd(True)
+def _helper_base_cmd(action: Optional[str] = None) -> List[str]:
+    """Build a command for an explicit action that requires root."""
+    cmd = _helper_cmd(True)
+    if action:
+        cmd.append(action)
+    return cmd
 
 
 def _read_state_file() -> Optional[bool]:
-    """Lee el archivo de estado del helper; None si no es accesible."""
+    """Read the legacy Bash state marker; return None if it is inaccessible."""
     try:
         with open(STATE_FILE, "r", encoding="utf-8", errors="replace") as f:
             txt = f.read()
@@ -115,7 +118,7 @@ def get_status() -> UltraStatus:
         active = _read_state_file()
         if active is not None:
             return UltraStatus(True, active, "Status read from state file.", error_code="ok")
-        return UltraStatus(_helper_exists(), False, f"Could not query Rescue status: {e}", error_code="other")
+        return UltraStatus(False, False, f"Could not query Rescue status: {e}", error_code="other")
 
     out = ((cp.stdout or "") + "\n" + (cp.stderr or "")).strip()
     out_l = out.lower()
@@ -123,30 +126,41 @@ def get_status() -> UltraStatus:
 
     if cp.returncode == 0:
         if parsed is None:
-            active = bool(_read_state_file())
-            return UltraStatus(True, active, out or "Could not read Rescue status.", error_code="other")
+            active = _read_state_file()
+            if active is None:
+                return UltraStatus(False, False, out or "Could not read Rescue status.", error_code="other")
+            return UltraStatus(True, active, out or "Status read from state file.", error_code="ok")
         return UltraStatus(True, parsed, out, error_code="ok")
 
-    active = parsed if parsed is not None else bool(_read_state_file())
+    active = parsed if parsed is not None else _read_state_file()
     if cp.returncode == 127 or "no such file" in out_l or "not found" in out_l:
-        return UltraStatus(False, active, "Rescue helper is not installed on the host.", out, error_code="not_installed")
-    if "not authorized" in out_l or "a password is required" in out_l or "permission" in out_l or "polkit" in out_l or "sudo:" in out_l:
-        return UltraStatus(True, active, out or "Not authorized to read Rescue status.", error_code="not_authorized")
+        return UltraStatus(False, bool(active), "Rescue helper is not installed on the host.", out, error_code="not_installed")
+    if (
+        "not authorized" in out_l
+        or "not allowed" in out_l
+        or "a password is required" in out_l
+        or "permission" in out_l
+        or "polkit" in out_l
+        or "sudo:" in out_l
+    ):
+        return UltraStatus(True, bool(active), out or "Not authorized to read Rescue status.", error_code="not_authorized")
+    if active is None:
+        return UltraStatus(False, False, out or "Could not read Rescue status.", error_code="other")
     return UltraStatus(True, active, out or "Could not read Rescue status.", error_code="other")
 
 
-def toggle() -> UltraStatus:
-    base = _helper_base_cmd()
-    cmd = base + ["toggle"]
+def set_active(active: bool) -> UltraStatus:
+    """Enable or restore Ultra Rescue idempotently."""
+    action = "on" if active else "off"
+    cmd = _helper_base_cmd(action)
     try:
         cp = _run(cmd, timeout=25)
     except FileNotFoundError:
-        # try pkexec on host as last resort (non-flatpak)
         if not _is_flatpak() and shutil.which("pkexec"):
             try:
-                cp = _run(["pkexec", HELPER_PATH, "toggle"], timeout=60)
+                cp = _run(["pkexec", HELPER_PATH, action], timeout=60)
             except Exception as e:
-                return UltraStatus(False, False, "Rescue helper is not installed.", str(e), error_code="not_installed")
+                return UltraStatus(False, False, "Could not run Rescue helper.", str(e), error_code="other")
         else:
             return UltraStatus(False, False, "Rescue helper is not installed.", error_code="not_installed")
     except Exception as e:
@@ -154,27 +168,46 @@ def toggle() -> UltraStatus:
 
     out = ((cp.stdout or "") + "\n" + (cp.stderr or "")).strip()
     out_l = out.lower()
-
-    # Always trust actual status after toggle attempt (handles "already active" and races)
     st = get_status()
     st.detail = out
-    if cp.returncode == 0:
+    reported = _parse_status_output(out)
+    if not st.available and reported is not None:
         st.available = True
-        st.error_code = "ok"
-        if not st.message:
-            st.message = out
+        st.active = reported
+    if cp.returncode == 0:
+        if st.available and st.active == active:
+            st.error_code = "ok"
+            st.message = out or st.message
+            return st
+        if reported is not None:
+            return UltraStatus(True, reported, out, error_code="ok" if reported == active else "other")
+        st.error_code = "other"
+        st.message = "Helper completed, but the requested state could not be confirmed."
         return st
 
     if cp.returncode == 127 or "no such file" in out_l or "not found" in out_l:
         return UltraStatus(False, st.active, "Rescue helper is not installed on the host.", out, error_code="not_installed")
-    # Permission denied / polkit canceled / sudo password required
-    if cp.returncode == 126 or "not authorized" in out_l or "a password is required" in out_l or "permission" in out_l or "polkit" in out_l or "sudo:" in out_l:
+    if (
+        cp.returncode == 126
+        or "not authorized" in out_l
+        or "not allowed" in out_l
+        or "a password is required" in out_l
+        or "permission" in out_l
+        or "polkit" in out_l
+        or "sudo:" in out_l
+    ):
         st.available = True
         st.message = "Not authorized to change Rescue mode (needs root). " + (out.splitlines()[-1] if out else "")
         st.error_code = "not_authorized"
         return st
-    st.available = True if st.available else _helper_exists()
     st.error_code = "other"
-    if not st.message:
-        st.message = out or "Could not change Rescue mode."
+    st.message = out or "Could not change Rescue mode."
     return st
+
+
+def toggle() -> UltraStatus:
+    """Compatibility wrapper; new callers should request an explicit state."""
+    status = get_status()
+    if not status.available:
+        return status
+    return set_active(not status.active)

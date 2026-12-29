@@ -4,6 +4,12 @@ on:
   push:
     branches: [main]
   pull_request:
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -16,15 +22,52 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y squashfs-tools gir1.2-gtk-4.0 gir1.2-adw-1 python3-gi python3-psutil imagemagick
 
-      - name: Run tests
+      - name: Install Rust formatting component
+        run: rustup component add rustfmt
+
+      - name: Check Rust formatting
+        run: cargo fmt --check --manifest-path helper-rs/Cargo.toml
+
+      - name: Test Rust helper
+        run: cargo test --locked --manifest-path helper-rs/Cargo.toml
+
+      - name: Test Python app
         run: PYTHONPATH=src python3 -m unittest discover -s tests -q
+
+      - name: Build Rust helper
+        run: cargo build --release --locked --manifest-path helper-rs/Cargo.toml
 
       - name: Build AppImage
         run: bash packaging/build-appimage.sh
 
-      - name: Upload AppImage
+      - name: Prepare release files
+        run: |
+          mkdir -p release-assets
+          cp dist/EnergyGuardian-x86_64.AppImage release-assets/
+          cp helper-rs/target/release/ultra-ahorro release-assets/ultra-ahorro-linux-x86_64
+          (cd release-assets && sha256sum * > SHA256SUMS)
+
+      - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: EnergyGuardian-x86_64.AppImage
-          path: dist/EnergyGuardian-x86_64.AppImage
+          name: EnergyGuardian-linux-x86_64
+          path: release-assets/*
           if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'release'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          name: EnergyGuardian-linux-x86_64
+          path: release-assets
+
+      - name: Attach binaries to the published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" release-assets/* --clobber

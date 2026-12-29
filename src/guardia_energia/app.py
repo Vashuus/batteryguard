@@ -22,7 +22,7 @@ from .core.battery import (
 from .core.power import PROFILES, PowerProfilesClient
 from .core.processes import ProcessMonitor
 from .core.ultra import get_status as ultra_get_status
-from .core.ultra import toggle as ultra_toggle
+from .core.ultra import set_active as ultra_set_active
 from .i18n import decimal_point, profile_label, t, tech_label
 
 log = logging.getLogger(__name__)
@@ -482,31 +482,7 @@ class GuardiaWindow(Adw.ApplicationWindow):
         self.ultra_status.set_text(t("ultra.applying"))
 
         def work():
-            status = ultra_get_status()
-            if status.available and status.active == want:
-                res = status
-            else:
-                res = ultra_toggle()
-                # Always refresh actual state after toggle attempt.
-                try:
-                    actual = ultra_get_status()
-                    # Keep detail/message from toggle if status probe failed badly.
-                    if actual.available:
-                        # preserve error detail if we didn't actually change
-                        if res and (res.message or res.detail) and actual.active != want:
-                            actual.message = res.message or actual.message
-                            actual.detail = getattr(res, "detail", "") or actual.detail
-                        if res and (getattr(res, "error_code", "") or "") not in ("", "ok") and actual.active != want:
-                            try:
-                                actual.error_code = res.error_code
-                            except Exception:
-                                pass
-                        res = actual
-                    else:
-                        # If probe unavailable but toggle reported active state text, keep res.
-                        pass
-                except Exception:
-                    pass
+            res = ultra_set_active(want)
             GLib.idle_add(self._finish_ultra_toggle, res, want)
 
         GLib.Thread.new(None, work)
@@ -531,7 +507,7 @@ class GuardiaWindow(Adw.ApplicationWindow):
                 self.ultra_status.set_text(t("ultra.status_active") if actual else t("ultra.status_inactive"))
                 # Toast based on actual state; use error_code instead of matching English text.
                 err_code = getattr(status, "error_code", "") or ""
-                if actual == want:
+                if actual == want and err_code in ("", "ok"):
                     self.toast(t("ultra.enabled_toast") if actual else t("ultra.disabled_toast"))
                 elif err_code == "not_authorized":
                     self.toast(t("ultra.not_authorized"))

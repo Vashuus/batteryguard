@@ -28,7 +28,7 @@ Energy Guardian is a single-process GTK application with a thin UI on top of fou
 | `src/guardia_energia/core/battery.py` | `DeviceInfo`, `SystemSnapshot`, `UPowerClient`, sysfs enrichment + fallback, `health_code`/`health_label`, `clamp`. |
 | `src/guardia_energia/core/power.py` | `PowerProfilesState`, `PowerProfilesClient` (`get_state`, `set_profile`), `PROFILES`. |
 | `src/guardia_energia/core/processes.py` | `ProcessSample`, `ProcessMonitor`, availability checks, CPU sampling, `terminate`/`kill`. |
-| `src/guardia_energia/core/ultra.py` | `UltraStatus`, helper command construction, `get_status`, `toggle`. |
+| `src/guardia_energia/core/ultra.py` | `UltraStatus`, helper command construction, `get_status`, `set_active`. |
 | `src/guardia_energia/i18n/` | Language detection, `t()`, `status_label`, `profile_label`, `tech_label`, `decimal_point`, `en`/`es`/`zh` catalogs. |
 | `src/guardia_energia/{battery,power,processes,ultra}.py` | Compatibility re-exports of `core.*`. |
 | `src/guardia_energia/ui/` | Re-exports `GuardiaApp` / `GuardiaWindow` from `app.py`. |
@@ -65,12 +65,14 @@ The "With Ultra Rescue" hint uses a 25–35% lower wattage projection (`avg × 0
 ## Ultra Rescue contract
 
 ```text
-app.py → core/ultra.py → [sudo -n | flatpak-spawn --host sudo -n] /usr/local/sbin/ultra-ahorro {status|toggle}
+app.py → core/ultra.py → [sudo -n | flatpak-spawn --host sudo -n] /usr/local/sbin/ultra-ahorro {status|on|off}
  ↓
  /var/lib/guardia-energia/rescate.state
- ACTIVE=1 (active) / file absent (inactive)
+ versioned JSON (active) / file absent (inactive)
 ```
 
-- `status` runs without `sudo` and parses `active` / `inactive` (plus legacy strings), with a direct state-file fallback.
-- `toggle` runs with `sudo -n` (or `pkexec` fallback on host) and returns `UltraStatus.error_code` (`ok`, `not_installed`, `not_authorized`, `other`).
+- `status` runs without `sudo`; the state directory is searchable by unprivileged users while the saved file remains root-only.
+- State changes use explicit, idempotent `on`/`off` commands with a narrowly scoped sudoers rule. The helper reads old `ACTIVE=1` state files as data, never as shell code.
+- State writes are atomic. Invalid or incomplete state is retained and reported instead of being treated as an inactive mode.
 - `app.py` maps `error_code` and `status.active` to localized toasts and switch state; it never parses English error text.
+- Ultra Rescue does not stop desktop applications: their prior state cannot be inferred reliably across desktop environments or restored safely.
