@@ -1,0 +1,30 @@
+name: Build AppImage
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y squashfs-tools gir1.2-gtk-4.0 gir1.2-adw-1 python3-gi python3-psutil imagemagick
+
+      - name: Run tests
+        run: PYTHONPATH=src python3 -m unittest discover -s tests -q
+
+      - name: Build AppImage
+        run: bash packaging/build-appimage.sh
+
+      - name: Upload AppImage
+        uses: actions/upload-artifact@v4
+        with:
+          name: EnergyGuardian-x86_64.AppImage
+          path: dist/EnergyGuardian-x86_64.AppImage
+          if-no-files-found: error
