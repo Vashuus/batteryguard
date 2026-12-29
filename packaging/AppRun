@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+# AppImage entry point for Energy Guardian.
+# Uses the host Python 3 interpreter and PyGObject, with bundled application code,
+# GTK4/libadwaita shared libraries and typelibs in $HERE/usr.
+set -euo pipefail
+
+HERE="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
+PYTHON_BIN="${PYTHON:-/usr/bin/python3}"
+
+if ! command -v "$PYTHON_BIN" >/dev/null 2>&1; then
+    echo "Energy Guardian: host Python not found at $PYTHON_BIN" >&2
+    exit 1
+fi
+
+PYVER="$("$PYTHON_BIN" -c 'import sys; print(f"{sys.version_info.major}.{sys.version_info.minor}")')"
+BUNDLE_SITE="$HERE/usr/lib/python${PYVER}/site-packages"
+HOST_SITE="$("$PYTHON_BIN" -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"
+
+# Packaged Python modules (guardia_energia, psutil) first, then host site-packages for gi.
+if [[ -d "$BUNDLE_SITE" ]]; then
+    export PYTHONPATH="$BUNDLE_SITE${PYTHONPATH:+:$PYTHONPATH}"
+else
+    echo "Energy Guardian: bundled Python package missing in $BUNDLE_SITE" >&2
+    exit 1
+fi
+# pygobject (gi) and its C extensions live in the host site-packages.
+case ":$PYTHONPATH:" in
+    *":$HOST_SITE:"*) ;;
+    *) export PYTHONPATH="$PYTHONPATH:$HOST_SITE" ;;
+esac
+
+# Bundled typelibs first, with host typelibs as fallback for PyGObject's own dependencies.
+export GI_TYPELIB_PATH="$HERE/usr/lib/girepository-1.0:/usr/lib64/girepository-1.0:/usr/lib/girepository-1.0${GI_TYPELIB_PATH:+:$GI_TYPELIB_PATH}"
+
+# Bundled GTK4/libadwaita and their transitive shared libraries.
+export LD_LIBRARY_PATH="$HERE/usr/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+
+# Keep host /usr/share in XDG_DATA_DIRS: GTK4/libadwaita need the host
+# /usr/share/glib-2.0/schemas (gsettings schemas) and icon/theme resources.
+export XDG_DATA_DIRS="$HERE/usr/share:${XDG_DATA_DIRS:-/usr/local/share:/usr/share}"
+case ":$XDG_DATA_DIRS:" in
+    *":/usr/share:"*) ;;
+    *) export XDG_DATA_DIRS="$XDG_DATA_DIRS:/usr/share" ;;
+esac
+export GSETTINGS_SCHEMA_DIR="${GSETTINGS_SCHEMA_DIR:-/usr/share/glib-2.0/schemas}"
+
+exec "$PYTHON_BIN" -m guardia_energia "$@"
