@@ -31,7 +31,7 @@ LIBDIR="$APPDIR/usr/lib"
 TYPELIBDIR="$LIBDIR/girepository-1.0"
 
 HOST_TYPELIB_DIR=""
-for d in /usr/lib64/girepository-1.0 /usr/lib/girepository-1.0 /usr/local/lib/girepository-1.0; do
+for d in /usr/lib64/girepository-1.0 /usr/lib/girepository-1.0 /usr/lib/x86_64-linux-gnu/girepository-1.0 /usr/local/lib/girepository-1.0; do
     if [[ -f "$d/Gtk-4.0.typelib" && -f "$d/Adw-1.typelib" ]]; then
         HOST_TYPELIB_DIR="$d"
         break
