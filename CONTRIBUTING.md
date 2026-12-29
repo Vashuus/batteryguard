@@ -33,5 +33,4 @@ bash packaging/build-appimage.sh
 
 ## Before a public release
 
-- Reconcile the license: `LICENSE` currently contains MIT text while `pyproject.toml` and `data/io.github.vashuus.GuardiaEnergia.metainfo.xml` declare `GPL-3.0-or-later`.
 - Add real screenshots to `data/io.github.vashuus.GuardiaEnergia.metainfo.xml` (currently empty; required for Flathub).
