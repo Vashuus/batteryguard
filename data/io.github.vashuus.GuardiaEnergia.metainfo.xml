@@ -55,6 +55,13 @@
   <provides>
     <binary>guardia-energia</binary>
   </provides>
+  <releases>
+    <release version="0.1.0" date="2026-12-16">
+      <description>
+        <p>Initial release: battery monitoring, live power usage, power profiles, and Rescue mode.</p>
+      </description>
+    </release>
+  </releases>
   <screenshots>
     <!-- Screenshots are required by Flathub before submission.
          Capture real application screenshots (at least 1, recommended 2-3 showing the main

@@ -8,7 +8,7 @@ Battery & power monitor for Linux laptops
 [![GTK](https://img.shields.io/badge/GTK-4%20%2B%20libadwaita-3584E4?logo=gnome&logoColor=white)](#compatibility)
 [![Linux](https://img.shields.io/badge/Linux-x86_64-orange?logo=linux&logoColor=white)](#compatibility)
 [![i18n](https://img.shields.io/badge/Languages-EN%20%7C%20ES%20%7C%20ZH-2EC27E)](#languages)
-[![Status](https://img.shields.io/badge/Version-0.1.0%20(pending%20validation)-E5A50A)](#version-status)
+[![Status](https://img.shields.io/badge/Version-0.1.0-E5A50A)](#version-status)
 
 *Guardia de Energía · 能量卫士*
 
@@ -152,6 +152,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for details.
 - [Architecture & data flow](docs/ARCHITECTURE.md) — how the modules talk to UPower, sysfs, D-Bus, `psutil` and the helper.
 - [Why these technologies?](docs/TECH_CHOICES.md) — rationale for every library and design choice in the project.
 - [Contributing & testing](CONTRIBUTING.md) — how to run checks locally.
+- [Testing environment](docs/TESTING.md) — the machine and display where the app was tested.
 
 ---
 
@@ -176,6 +177,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for details.
 
 ## Version status
 
-`0.1.0` is the current development version. **No v0.1.0 release/tag is published yet** — it will be cut once the full test/validation pass is completed.
+Version: **0.1.0**
 
 > License: see [LICENSE](LICENSE). Note: `pyproject.toml` and the AppStream metainfo currently declare `GPL-3.0-or-later` while the `LICENSE` file contains MIT text; this should be reconciled before the public release.
