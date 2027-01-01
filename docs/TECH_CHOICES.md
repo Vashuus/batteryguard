@@ -109,7 +109,7 @@ This document explains the actual technical choices behind Energy Guardian, and 
 | --- | --- | --- |
 | **Python wheel** | `pyproject.toml` (setuptools) | Standard `pip install .`, entry point `guardia-energia`, declares `psutil` as the only Python dependency. |
 | **Flatpak** | `flatpak/io.github.vashuus.GuardiaEnergia.yml` | Sandboxed distribution with explicit D-Bus permissions; builds `psutil` from a pinned source tarball and installs desktop/metainfo/icon files. |
-| **AppImage** | `packaging/build-appimage.sh`, `packaging/AppRun` | Single-file test build: bundles app code, `psutil`, GTK4/libadwaita libraries and GI typelibs via `ldd`, while reusing host Python/PyGObject and GSettings schemas. |
+| **AppImage** | `packaging/build-appimage.sh`, `packaging/AppRun` | Single-file test build: bundles app code, stable-ABI `psutil`, GTK4/libadwaita libraries and GI typelibs via `ldd`, while reusing host Python/PyGObject and GSettings schemas. |
 
 ---
 

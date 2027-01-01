@@ -56,7 +56,7 @@ English, Spanish and Chinese UI
 | **Ultra Rescue** | Optional: requires building `helper-rs/` as the normal user and installing it with `scripts/ultra-ahorro-helper.sh`. Uses available CPU/backlight sysfs controls, `rfkill` and `powerprofilesctl`; desktop applications are not stopped. |
 | **Verified host** | Linux x86_64 · Python 3.15 · GTK 4.24 · libadwaita 1.10 |
 
-**AppImage note:** the AppImage bundles the app code, `psutil`, GTK4/libadwaita libraries and GI typelibs, but uses the **host Python 3 + PyGObject** and host GSettings schemas, so it needs an ABI-compatible Linux host (like the verified one above).
+**AppImage note:** the AppImage bundles the app code, stable-ABI `psutil`, GTK4/libadwaita libraries and GI typelibs, but uses the **host Python 3 + PyGObject** and host GSettings schemas.
 
 ---
 

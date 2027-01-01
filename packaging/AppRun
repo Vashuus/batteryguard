@@ -16,11 +16,22 @@ PYVER="$("$PYTHON_BIN" -c 'import sys; print(f"{sys.version_info.major}.{sys.ver
 BUNDLE_SITE="$HERE/usr/lib/python${PYVER}/site-packages"
 HOST_SITE="$("$PYTHON_BIN" -c 'import sysconfig; print(sysconfig.get_paths()["purelib"])')"
 
-# Packaged Python modules (guardia_energia, psutil) first, then host site-packages for gi.
-if [[ -d "$BUNDLE_SITE" ]]; then
+# The app code is pure Python and bundled psutil uses CPython's stable ABI.
+# Use the host-version directory when available, otherwise the builder's directory.
+if [[ ! -d "$BUNDLE_SITE/guardia_energia" ]]; then
+    for candidate in "$HERE"/usr/lib/python*/site-packages; do
+        if [[ -d "$candidate/guardia_energia" ]]; then
+            BUNDLE_SITE="$candidate"
+            break
+        fi
+    done
+fi
+
+# Packaged Python modules first, then host site-packages for PyGObject.
+if [[ -d "$BUNDLE_SITE/guardia_energia" ]]; then
     export PYTHONPATH="$BUNDLE_SITE${PYTHONPATH:+:$PYTHONPATH}"
 else
-    echo "Energy Guardian: bundled Python package missing in $BUNDLE_SITE" >&2
+    echo "Energy Guardian: bundled Python package missing under $HERE/usr/lib/python*/site-packages" >&2
     exit 1
 fi
 # pygobject (gi) and its C extensions live in the host site-packages.

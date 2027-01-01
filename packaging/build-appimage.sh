@@ -68,6 +68,9 @@ if [[ -z "$PSUTIL_SRC" || ! -d "$PSUTIL_SRC" ]]; then
 fi
 cp -a "$PSUTIL_SRC" "$SITE/psutil"
 find "$SITE/psutil" -type d -name __pycache__ -prune -exec rm -rf {} +
+if [[ ! -f "$SITE/psutil/_psutil_linux.abi3.so" ]]; then
+    die "Bundled psutil must use the CPython stable ABI to run across host Python versions"
+fi
 
 # 2) GI typelibs (small; bundling all host typelibs avoids missing transitive ones).
 info "Bundling GI typelibs from $HOST_TYPELIB_DIR"

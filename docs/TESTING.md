@@ -19,13 +19,13 @@ cargo test --locked --manifest-path helper-rs/Cargo.toml
 cargo fmt --check --manifest-path helper-rs/Cargo.toml
 ```
 
-Result: **46 Python tests, all passing** — covering i18n parity (en/es/zh), battery math and sysfs/UPower contracts, power-profile D-Bus mocks, Ultra Rescue status parsing and sudo behavior, process-monitor availability, and static AST/symtable checks for undefined names in `app.py` and `core/`.
+Result: **49 Python tests, all passing** — covering i18n parity (en/es/zh), battery math and sysfs/UPower contracts, power-profile D-Bus mocks, Ultra Rescue status parsing and sudo behavior, process-monitor availability, AppImage Python path selection, and static AST/symtable checks for undefined names in `app.py` and `core/`.
 
 The Rust helper suite also passes **14 tests**: 5 CLI tests and 9 state-validation and pure-function tests.
 
 ## AppImage
 
-The AppImage was built with `bash packaging/build-appimage.sh` into `dist/EnergyGuardian-x86_64.AppImage`. It uses the host Python 3 + PyGObject and host GSettings schemas, so it requires an ABI-compatible host (GTK 4.24 / libadwaita 1.10).
+The AppImage was built with `bash packaging/build-appimage.sh` into `dist/EnergyGuardian-x86_64.AppImage`. It uses the host Python 3 + PyGObject and host GSettings schemas, while the bundled app code is Python-version independent and bundled psutil uses the CPython stable ABI.
 
 ## Ultra Rescue
 
