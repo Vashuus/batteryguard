@@ -29,8 +29,8 @@ bash packaging/build-appimage.sh
 
 ## Releases
 
-`0.1.0` is the current development version. **Do not create a v0.1.0 tag, GitHub release or Flathub submission until the full validation/test pass is completed.**
+Tag GitHub releases as `vMAJOR.MINOR.PATCH`. Publishing a release triggers the build workflow, which attaches the AppImage, Ultra Rescue helper, and checksums.
 
-## Before a public release
+## Before a Flathub submission
 
 - Add real screenshots to `data/io.github.vashuus.GuardiaEnergia.metainfo.xml` (currently empty; required for Flathub).

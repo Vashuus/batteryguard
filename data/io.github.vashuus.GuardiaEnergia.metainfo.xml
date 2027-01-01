@@ -56,6 +56,11 @@
     <binary>guardia-energia</binary>
   </provides>
   <releases>
+    <release version="0.2.0" date="2027-01-01">
+      <description>
+        <p>Hardens Ultra Rescue with a Rust helper, improves reliable state restoration, and fixes AppImage startup across Python minor versions.</p>
+      </description>
+    </release>
     <release version="0.1.0" date="2026-12-16">
       <description>
         <p>Initial release: battery monitoring, live power usage, power profiles, and Rescue mode.</p>
