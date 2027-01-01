@@ -54,7 +54,7 @@ English, Spanish and Chinese UI
 | **Battery source** | `UPower` on the system D-Bus (`org.freedesktop.UPower`); standalone sysfs fallback in `/sys/class/power_supply` |
 | **Power profiles** | Optional: `power-profiles-daemon` (`net.hadess.PowerProfiles`, also checks `org.freedesktop.UPower.PowerProfiles`). Without it, the profile selector is disabled. |
 | **Process list** | Requires access to `/proc` via `psutil`; disabled inside the Flatpak sandbox (host `/proc` is not visible). |
-| **Ultra Rescue** | Optional: requires building `helper-rs/` as the normal user and installing it with `scripts/ultra-ahorro-helper.sh`. Uses available CPU/backlight sysfs controls, `rfkill` and `powerprofilesctl`; desktop applications are not stopped. |
+| **Ultra Rescue** | Optional: install the prebuilt helper for Linux x86_64 or build `helper-rs/` from source, then install it with `scripts/ultra-ahorro-helper.sh`. Uses available CPU/backlight sysfs controls, `rfkill` and `powerprofilesctl`; desktop applications are not stopped. |
 | **Verified host** | Linux x86_64 · Python 3.15 · GTK 4.24 · libadwaita 1.10 |
 
 **AppImage note:** the AppImage bundles the app code, stable-ABI `psutil`, GTK4/libadwaita libraries and GI typelibs, but uses the **host Python 3 + PyGObject** and host GSettings schemas.
@@ -63,14 +63,24 @@ English, Spanish and Chinese UI
 
 ## Quick start
 
-### AppImage (no installation)
+### AppImage (Linux x86_64, no installation)
+
+1. Download `EnergyGuardian-x86_64.AppImage` from the [0.3.0 release](https://github.com/Vashuus/batteryguard/releases/tag/v0.3.0) (and `SHA256SUMS` to verify it).
+2. In a terminal, go to the download folder, check the file, make it executable, and launch it:
 
 ```bash
-chmod +x dist/EnergyGuardian-x86_64.AppImage
-./dist/EnergyGuardian-x86_64.AppImage
+cd ~/Downloads
+set -o pipefail
+grep ' EnergyGuardian-x86_64.AppImage$' SHA256SUMS | sha256sum -c -
+chmod +x EnergyGuardian-x86_64.AppImage
+./EnergyGuardian-x86_64.AppImage
 ```
 
-Build it yourself with:
+The AppImage does not need to be installed and the app itself does not need root. It bundles Energy Guardian, `psutil`, GTK4/libadwaita libraries, and GI typelibs, but uses your system's Python 3, PyGObject (`gi`), and GSettings schemas. If it reports that `gi` or a GTK typelib is missing, install the Python GTK bindings for your distribution (for example, on Debian/Ubuntu: `sudo apt install python3-gi`; on Fedora: `sudo dnf install python3-gobject`).
+
+To update, download the newer AppImage and repeat the steps. Your existing download is not modified.
+
+Build the AppImage yourself from a checkout with:
 
 ```bash
 bash packaging/build-appimage.sh
@@ -101,31 +111,42 @@ flatpak run io.github.vashuus.GuardiaEnergia
 
 ---
 
-## Ultra Rescue helper (optional)
+## Ultra Rescue (HUR) helper (optional)
 
-The app itself never needs root. To enable the Ultra Rescue switch:
+Ultra Rescue (HUR, *Helper Ultra Rescue*) is optional. The AppImage does not include or install the system helper. Once enabled, the switch in Energy Guardian applies supported power-saving controls: limits supported CPU policies, disables turbo/boost where available, lowers brightness to 20%, blocks Bluetooth, and selects the `power-saver` profile. Available controls depend on the laptop and its drivers. It saves the previous state so that switching HUR off restores it; it does not stop desktop apps.
+
+The app itself does not run as root. Install the helper once to enable the switch. From a source checkout, build and install it with:
 
 ```bash
 cargo build --release --locked --manifest-path helper-rs/Cargo.toml
 sudo ./scripts/ultra-ahorro-helper.sh install
 ```
 
-This installs:
+The installer puts the root-owned helper at `/usr/local/sbin/ultra-ahorro` and installs a sudoers rule that permits only its `on` and `off` actions without a password. It does not compile code as root. The helper records state in `/var/lib/guardia-energia/rescate.state`; if restoration is incomplete, it keeps the saved state for recovery. The installer also attempts to restore an active helper before replacing it.
 
-- `/usr/local/sbin/ultra-ahorro` → limits supported CPU policies, disables turbo/boost when available, lowers brightness to 20%, blocks Bluetooth and selects the `power-saver` profile. It saves previous values in `/var/lib/guardia-energia/rescate.state` and keeps that state if restoration is incomplete.
-- `/etc/sudoers.d/guardia-energia` → NOPASSWD rules for only the helper's `on` and `off` operations. Status remains unprivileged.
+To install the prebuilt helper for Linux x86_64 from the release instead, clone the matching source tag (which contains the installer and sudoers rule), download the helper and checksum, verify it, and install:
 
-The installer first asks an existing helper to restore its saved state before replacing it. It does not compile code as root. User applications and indexers are intentionally left running because their previous state cannot be reliably restored across desktop sessions.
+```bash
+git clone --depth 1 --branch v0.3.0 https://github.com/Vashuus/batteryguard.git
+cd batteryguard
+set -o pipefail
+curl -fL -o ultra-ahorro-linux-x86_64 \
+  https://github.com/Vashuus/batteryguard/releases/download/v0.3.0/ultra-ahorro-linux-x86_64
+curl -fL -o SHA256SUMS \
+  https://github.com/Vashuus/batteryguard/releases/download/v0.3.0/SHA256SUMS
+grep ' ultra-ahorro-linux-x86_64$' SHA256SUMS | sha256sum -c -
+mkdir -p helper-rs/target/release
+install -m 0755 ultra-ahorro-linux-x86_64 helper-rs/target/release/ultra-ahorro
+sudo ./scripts/ultra-ahorro-helper.sh install
+```
 
-Manual check:
+After installation, open Energy Guardian and enable the Ultra Rescue switch. You can check its status from a terminal; status is unprivileged:
 
 ```bash
 /usr/local/sbin/ultra-ahorro status
-sudo -n /usr/local/sbin/ultra-ahorro on
-sudo -n /usr/local/sbin/ultra-ahorro off
 ```
 
-To remove both: `sudo ./scripts/ultra-ahorro-helper.sh uninstall`.
+If you need to restore manually, run `sudo /usr/local/sbin/ultra-ahorro off`. To remove the helper and its sudoers rule, use `sudo ./scripts/ultra-ahorro-helper.sh uninstall` from the same checkout. Uninstallation attempts to restore saved settings first and stops if restoration fails.
 
 ---
 
