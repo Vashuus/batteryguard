@@ -8,7 +8,7 @@ Battery & power monitor for Linux laptops
 [![GTK](https://img.shields.io/badge/GTK-4%20%2B%20libadwaita-3584E4?logo=gnome&logoColor=white)](#compatibility)
 [![Linux](https://img.shields.io/badge/Linux-x86_64-orange?logo=linux&logoColor=white)](#compatibility)
 [![i18n](https://img.shields.io/badge/Languages-EN%20%7C%20ES%20%7C%20ZH-2EC27E)](#languages)
-[![Status](https://img.shields.io/badge/Version-0.2.0-E5A50A)](#version-status)
+[![Status](https://img.shields.io/badge/Version-0.3.0-E5A50A)](#version-status)
 
 *Guardia de Energía · 能量卫士*
 
@@ -183,6 +183,6 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for details.
 
 ## Version status
 
-Version: **0.2.0**
+Version: **0.3.0**
 
 > License: MIT; see [LICENSE](LICENSE).
