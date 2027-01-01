@@ -21,25 +21,26 @@ Battery & power monitor for Linux laptops
 Energy Guardian is a **small, local GTK4/libadwaita desktop app** that tells you how much real battery time you have left and where the power is going. No telemetry, no cloud, no daemon of its own.
 
 ```text
-Real battery state (UPower + sysfs fallback)
+Real battery state (UPower + sysfs power readings)
 Estimated autonomy until 5% and 0%
 Live consumption: now / average / min / max (W)
+Available CPU/package temperature sensors
 Battery health: capacity, cycles, voltage, charge thresholds
 System power profiles (Performance / Balanced / Power saver)
 Optional Ultra Rescue mode for maximum runtime
-Top energy-using processes (CPU-based estimate)
+Clickable process details with a rolling five-minute history
 English, Spanish and Chinese UI
 ```
 
 ### How it works (in plain words)
 
-1. Every **2 seconds** the app asks the system for battery data (UPower over D-Bus, falling back to `/sys/class/power_supply`). It keeps a rolling window of the last 60 discharge power samples and computes an exponential moving average (`alpha = 0.3`).
+1. Every **2 seconds** the app reads battery data from UPower and `/sys/class/power_supply`. When available, kernel `power_now` or `current_now × voltage_now` is preferred over UPower's smoothed rate; the source is shown in the UI.
 2. With the current energy (Wh) and average discharge rate (W), it estimates **time remaining until 5%** and **until 0%**, shown as the big number at the top. When plugged in, it shows charging status and estimated time to full instead.
-3. A second timer (every **3 seconds**) samples CPU usage per process with `psutil` and multiplies each process's CPU share by the current system discharge power. This is an **estimate**, not per-process hardware measurement.
+3. A second timer (every **3 seconds**) samples CPU usage per process with `psutil`. Clicking a process opens graphs for CPU usage, estimated power allocation, and the available system thermal sensor over the last five minutes.
 4. Power profiles are read from and written to `power-profiles-daemon` when available.
 5. **Ultra Rescue** is opt-in: the app calls a small root-owned Rust helper (`/usr/local/sbin/ultra-ahorro`) that applies supported power-saving tweaks and saves the previous state for restoration.
 
-> The process "W" column is an estimate derived from CPU share and total battery power, **not** a real per-process watt measurement.
+> Linux laptop batteries generally expose total system power, not direct per-process watts. Process watts are estimates allocated by normalized CPU share. Temperature graphs show a system sensor and correlation only; they cannot identify how many degrees a specific app caused.
 
 ---
 

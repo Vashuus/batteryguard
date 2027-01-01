@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import logging
+import math
 import sys
+import time
 from collections import deque
 from typing import Optional
 
@@ -19,8 +21,10 @@ from .core.battery import (
     clamp,
     health_label,
 )
+from .core.process_history import ProcessHistory, ProcessIdentity
 from .core.power import PROFILES, PowerProfilesClient
 from .core.processes import ProcessMonitor
+from .core.thermal import ThermalReading, read_primary_temperature
 from .core.ultra import get_status as ultra_get_status
 from .core.ultra import set_active as ultra_set_active
 from .i18n import decimal_point, profile_label, t, tech_label
@@ -139,6 +143,12 @@ class GuardiaWindow(Adw.ApplicationWindow):
         self.upower = UPowerClient()
         self.ppd = PowerProfilesClient()
         self.procmon = ProcessMonitor()
+        self.thermal_reading: Optional[ThermalReading] = None
+        self._process_history = ProcessHistory()
+        self._process_detail_key: Optional[ProcessIdentity] = None
+        self._process_detail_dialog: Optional[Gtk.Window] = None
+        self._process_detail_charts: list[Gtk.DrawingArea] = []
+        self._process_detail_temp_delta: Optional[Gtk.Label] = None
         self._samples: deque[float] = deque(maxlen=60)  # W samples (discharge)
         self._ema_rate: Optional[float] = None
         self._last_snapshot: Optional[SystemSnapshot] = None
@@ -352,6 +362,10 @@ class GuardiaWindow(Adw.ApplicationWindow):
         live_row.append(self.live_energy)
         content.append(live_row)
 
+        self.power_source = Gtk.Label(label="", xalign=0)
+        self.power_source.add_css_class("dim")
+        content.append(self.power_source)
+
     def _build_battery_analysis(self) -> None:
         header_box = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
         lbl = Gtk.Label(label=t("section.battery"), xalign=0)
@@ -458,6 +472,11 @@ class GuardiaWindow(Adw.ApplicationWindow):
         self.process_info.add_css_class("dim")
         self.process_info.set_wrap(True)
         box.append(self.process_info)
+
+        self.thermal_info = Gtk.Label(label=t("thermal.unavailable"), xalign=0)
+        self.thermal_info.add_css_class("dim")
+        self.thermal_info.set_wrap(True)
+        box.append(self.thermal_info)
 
         self.process_list = Gtk.ListBox()
         self.process_list.set_selection_mode(Gtk.SelectionMode.NONE)
@@ -739,9 +758,18 @@ class GuardiaWindow(Adw.ApplicationWindow):
             self.tile_min.set_value("—")
             self.tile_max.set_value("—")
             self.live_energy.set_text(t("live.remaining_energy_none"))
+            self.power_source.set_text(t("live.power_source_unknown"))
             self.profile_status.set_text(t("live.mode_unavailable"))
             return
 
+        if bat.energy_rate_source == "unavailable":
+            self.power_source.set_text(t("live.power_source_unknown"))
+        else:
+            source_key = {
+                "sysfs_power_now": "live.source.sysfs_power_now",
+                "sysfs_current_voltage": "live.source.sysfs_current_voltage",
+            }.get(bat.energy_rate_source, "live.source.upower")
+            self.power_source.set_text(t("live.power_source", source=t(source_key)))
         rate = bat.energy_rate if bat.energy_rate and bat.energy_rate > 0 else None
         # For display, show 0.00-ish pending as "—" when not discharging
         if bat.state in (5, 6) and rate is not None and rate < 0.05:
@@ -919,6 +947,19 @@ class GuardiaWindow(Adw.ApplicationWindow):
             child = next_child
 
     def _render_processes(self) -> None:
+        self.thermal_reading = read_primary_temperature()
+        if self.thermal_reading:
+            temp = f"{self.thermal_reading.temperature_c:.1f}".replace(".", decimal_point())
+            self.thermal_info.set_text(
+                t(
+                    "thermal.current",
+                    sensor=self.thermal_reading.name,
+                    temperature=temp,
+                )
+            )
+        else:
+            self.thermal_info.set_text(t("thermal.unavailable"))
+
         snap = self._last_snapshot
         bat = self._select_primary_battery(snap)
         discharge_w = None
@@ -942,24 +983,42 @@ class GuardiaWindow(Adw.ApplicationWindow):
             self.process_info.set_text(t(reason_key) if reason_key else t("proc.unavailable"))
             return
 
-        samples = self.procmon.sample(discharge_w, limit=8)
+        all_samples = self.procmon.sample(discharge_w, limit=None, include_idle=True)
+        sample_time = time.monotonic()
+        for sample in all_samples:
+            self._process_history.add(
+                sample,
+                self.thermal_reading.temperature_c if self.thermal_reading else None,
+                timestamp=sample_time,
+            )
+        self._process_history.prune(sample_time)
+        samples = [sample for sample in all_samples if sample.cpu_percent > 0.0][:8]
+        self._refresh_process_detail()
         self._clear_process_list()
         self._proc_cpu = {int(s.pid): float(s.cpu_percent or 0.0) for s in samples}
         self._proc_names = {int(s.pid): str(s.name or s.pid) for s in samples}
-        if not samples:
+        if not all_samples:
             # Could be first sample after prime
             self.process_info.set_text(t("proc.sampling"))
             return
         self.process_info.set_text(t("proc.estimated_note"))
+        if not samples:
+            self.process_info.set_text(t("proc.empty"))
+            return
         for s in samples:
             row = Adw.ActionRow()
             row.set_title(s.name)
-            cpu = f"{s.cpu_percent:.1f}".replace(".", decimal_point()) + f"% {t('proc.cpu')}"
+            cpu = f"{s.cpu_percent:.1f}".replace(".", decimal_point())
             if s.estimated_watts is not None:
-                sub = f"{cpu} · ~{_fmt_watts_plain(s.estimated_watts)}"
+                power = t(
+                    "proc.estimated_power",
+                    watts=_fmt_watts_plain(s.estimated_watts),
+                )
             else:
-                sub = f"{cpu} · {t('proc.no_watts')}"
-            row.set_subtitle(sub)
+                power = t("proc.no_watts")
+            row.set_subtitle(t("proc.row_metrics", cpu=cpu, power=power))
+            row.set_activatable(True)
+            row.connect("activated", self._show_process_details, s.identity)
 
             # action menu button
             menu = Gio.Menu()
@@ -970,11 +1029,208 @@ class GuardiaWindow(Adw.ApplicationWindow):
             btn.set_valign(Gtk.Align.CENTER)
             btn.add_css_class("flat")
             row.add_suffix(btn)
-            row.set_activatable(False)
             self.process_list.append(row)
 
         # Install actions on window (idempotent)
         self._ensure_process_actions()
+
+    def _show_process_details(self, _row: Adw.ActionRow, identity: ProcessIdentity) -> None:
+        if self._process_detail_dialog is not None:
+            self._process_detail_dialog.present()
+            return
+
+        pid = identity[0]
+        name = self._proc_names.get(pid, str(pid))
+        dialog = Gtk.Window()
+        dialog.set_transient_for(self)
+        dialog.set_modal(True)
+        dialog.set_title(name)
+        dialog.set_default_size(660, 700)
+
+        root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=0)
+        header = Adw.HeaderBar()
+        header.set_title_widget(
+            Adw.WindowTitle.new(name, t("proc.detail.pid", pid=pid))
+        )
+        close_button = Gtk.Button(label=t("dialog.close"))
+        close_button.connect("clicked", lambda *_: dialog.close())
+        header.pack_end(close_button)
+        root.append(header)
+
+        content = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+        content.set_margin_top(12)
+        content.set_margin_bottom(16)
+        content.set_margin_start(16)
+        content.set_margin_end(16)
+        scroll = Gtk.ScrolledWindow()
+        scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+        scroll.set_child(content)
+        root.append(scroll)
+
+        for key in ("proc.detail.history_note", "proc.detail.disclaimer"):
+            note = Gtk.Label(label=t(key), xalign=0)
+            note.set_wrap(True)
+            note.add_css_class("dim")
+            content.append(note)
+
+        self._process_detail_key = identity
+        self._process_detail_dialog = dialog
+        self._process_detail_charts = []
+        self._process_detail_temp_delta = Gtk.Label(label="", xalign=0)
+        self._process_detail_temp_delta.set_wrap(True)
+        self._process_detail_temp_delta.add_css_class("dim")
+        content.append(self._process_detail_temp_delta)
+        for metric, title_key in (
+            ("cpu", "proc.detail.cpu"),
+            ("watts", "proc.detail.power"),
+            ("temperature", "proc.detail.temperature"),
+        ):
+            if metric == "temperature":
+                sensor = (
+                    self.thermal_reading.name
+                    if self.thermal_reading
+                    else t("thermal.unavailable")
+                )
+                title_text = t(title_key, sensor=sensor)
+            else:
+                title_text = t(title_key)
+            title = Gtk.Label(label=title_text, xalign=0)
+            title.add_css_class("section-title")
+            content.append(title)
+            chart = Gtk.DrawingArea()
+            chart.set_content_height(120)
+            chart.set_hexpand(True)
+            chart.set_draw_func(self._draw_process_chart, (identity, metric))
+            content.append(chart)
+            self._process_detail_charts.append(chart)
+
+        def on_close(_window: Gtk.Window) -> bool:
+            self._process_detail_dialog = None
+            self._process_detail_key = None
+            self._process_detail_charts = []
+            self._process_detail_temp_delta = None
+            return False
+
+        dialog.connect("close-request", on_close)
+        dialog.set_child(root)
+        dialog.present()
+        self._refresh_process_detail()
+
+    def _refresh_process_detail(self) -> None:
+        if self._process_detail_dialog is None:
+            return
+        if self._process_detail_key and self._process_detail_temp_delta:
+            points = self._process_history.get(self._process_detail_key)
+            temperatures = [
+                point.system_temperature_c
+                for point in points
+                if point.system_temperature_c is not None
+            ]
+            if len(temperatures) >= 2:
+                delta = temperatures[-1] - temperatures[0]
+                delta_text = f"{delta:+.1f}".replace(".", decimal_point())
+                self._process_detail_temp_delta.set_text(
+                    t("proc.detail.temp_delta", delta=delta_text)
+                )
+            else:
+                self._process_detail_temp_delta.set_text(
+                    t("proc.detail.temp_delta_waiting")
+                )
+        for chart in self._process_detail_charts:
+            chart.queue_draw()
+
+    def _draw_process_chart(
+        self,
+        _area: Gtk.DrawingArea,
+        cr,
+        width: int,
+        height: int,
+        user_data: tuple[ProcessIdentity, str],
+    ) -> None:
+        identity, metric = user_data
+        now = time.monotonic()
+        cutoff = now - 300.0
+        points = self._process_history.get(identity, now)
+        series: list[tuple[float, float]] = []
+        for point in points:
+            if point.timestamp < cutoff:
+                continue
+            value = {
+                "cpu": point.cpu_percent,
+                "watts": point.estimated_watts,
+                "temperature": point.system_temperature_c,
+            }[metric]
+            if value is not None and math.isfinite(value):
+                series.append((point.timestamp, value))
+
+        left, right, top, bottom = 48.0, max(50.0, width - 12.0), 12.0, max(30.0, height - 23.0)
+        plot_width = max(1.0, right - left)
+        plot_height = max(1.0, bottom - top)
+        cr.set_font_size(10)
+
+        if not series:
+            cr.set_source_rgb(0.55, 0.57, 0.60)
+            message = (
+                t("proc.detail.temperature_unavailable")
+                if metric == "temperature"
+                else (
+                    t("proc.detail.no_power")
+                    if metric == "watts"
+                    else t("proc.detail.chart_waiting")
+                )
+            )
+            cr.move_to(left, top + 20)
+            cr.show_text(message)
+            return
+
+        values = [value for _, value in series]
+        if metric == "cpu":
+            minimum, maximum = 0.0, max(100.0, math.ceil(max(values) / 10.0) * 10.0)
+        elif metric == "temperature":
+            minimum = max(0.0, math.floor(min(values) - 2.0))
+            maximum = math.ceil(max(values) + 2.0)
+            if maximum <= minimum:
+                maximum = minimum + 1.0
+        else:
+            minimum = 0.0
+            maximum = max(1.0, math.ceil(max(values) * 1.15))
+
+        cr.set_line_width(1)
+        cr.set_source_rgb(0.34, 0.36, 0.39)
+        for fraction in (0.0, 0.5, 1.0):
+            y = bottom - fraction * plot_height
+            cr.move_to(left, y)
+            cr.line_to(right, y)
+            cr.stroke()
+            label = f"{minimum + fraction * (maximum - minimum):.0f}"
+            cr.move_to(4, y + 3)
+            cr.show_text(label)
+
+        cr.set_source_rgb(0.55, 0.57, 0.60)
+        cr.move_to(left, height - 4)
+        cr.show_text(t("proc.detail.time_5m"))
+        cr.move_to(max(left + 10, right - 28), height - 4)
+        cr.show_text(t("proc.detail.time_now"))
+
+        colors = {
+            "cpu": (0.36, 0.62, 0.95),
+            "watts": (0.91, 0.65, 0.16),
+            "temperature": (0.91, 0.36, 0.35),
+        }
+        cr.set_source_rgb(*colors[metric])
+        cr.set_line_width(2)
+        started = False
+        for timestamp, value in series:
+            x_fraction = min(max((timestamp - cutoff) / 300.0, 0.0), 1.0)
+            y_fraction = min(max((value - minimum) / (maximum - minimum), 0.0), 1.0)
+            x = left + x_fraction * plot_width
+            y = bottom - y_fraction * plot_height
+            if started:
+                cr.line_to(x, y)
+            else:
+                cr.move_to(x, y)
+                started = True
+        cr.stroke()
 
     def _ensure_process_actions(self) -> None:
         if getattr(self, "_proc_actions_installed", False):
