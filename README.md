@@ -184,4 +184,4 @@ See [CONTRIBUTING.md](CONTRIBUTING.md) for details.
 
 Version: **0.1.0**
 
-> License: see [LICENSE](LICENSE). Note: `pyproject.toml` and the AppStream metainfo currently declare `GPL-3.0-or-later` while the `LICENSE` file contains MIT text; this should be reconciled before the public release.
+> License: MIT; see [LICENSE](LICENSE).

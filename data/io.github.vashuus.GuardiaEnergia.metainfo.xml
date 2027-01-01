@@ -8,7 +8,7 @@
   <summary xml:lang="es">Cuida la batería de tu laptop y entiende su consumo</summary>
   <summary xml:lang="zh_CN">监控笔记本电池并了解电源使用情况</summary>
   <metadata_license>CC0-1.0</metadata_license>
-  <project_license>GPL-3.0-or-later</project_license>
+  <project_license>MIT</project_license>
   <developer id="io.github.vashuus">
     <name>Vashuus</name>
   </developer>
