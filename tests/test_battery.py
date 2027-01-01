@@ -1,4 +1,7 @@
+import tempfile
 import unittest
+from pathlib import Path
+from unittest.mock import patch
 
 from guardia_energia.core import battery as b
 
@@ -111,6 +114,77 @@ class TestDeviceInfo(unittest.TestCase):
             self.assertIn(d.technology_code, codes, f"technology={tech_id} -> {d.technology_code!r} not in TECH_CODES")
         d = b.DeviceInfo(object_path="/battery/BAT0", technology=999)
         self.assertIn(d.technology_code, codes)
+
+
+class TestSysfsPowerRate(unittest.TestCase):
+    def _make_battery_sysfs(self, root: Path) -> Path:
+        battery = root / "BAT0"
+        battery.mkdir()
+        for name, value in {
+            "type": "Battery",
+            "current_now": "1500000",
+            "voltage_now": "12000000",
+            "status": "Discharging",
+            "energy_now": "36000000",
+            "energy_full": "48000000",
+            "energy_full_design": "50000000",
+        }.items():
+            (battery / name).write_text(value, encoding="utf-8")
+        return battery
+
+    def test_sysfs_power_now_overrides_smoothed_upower_rate(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            battery = self._make_battery_sysfs(root)
+            (battery / "power_now").write_text("18000000", encoding="utf-8")
+            dev = b.DeviceInfo(
+                object_path="/battery/BAT0",
+                native_path="BAT0",
+                state=b.STATE_DISCHARGING,
+                energy=36.0,
+                energy_full=48.0,
+                energy_rate=9.7,
+            )
+            client = b.UPowerClient.__new__(b.UPowerClient)
+            with patch.object(b, "SYSFS_PS", str(root)):
+                client._enrich_from_sysfs(dev)
+
+        self.assertAlmostEqual(dev.energy_rate, 18.0)
+        self.assertEqual(dev.energy_rate_source, "sysfs_power_now")
+        self.assertEqual(dev.time_to_empty, 7200)
+
+    def test_sysfs_current_voltage_is_used_when_power_now_is_missing(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            self._make_battery_sysfs(root)
+            dev = b.DeviceInfo(
+                object_path="/battery/BAT0",
+                native_path="BAT0",
+                state=b.STATE_DISCHARGING,
+                energy=36.0,
+                energy_full=48.0,
+                energy_rate=9.7,
+            )
+            client = b.UPowerClient.__new__(b.UPowerClient)
+            with patch.object(b, "SYSFS_PS", str(root)):
+                client._enrich_from_sysfs(dev)
+
+        self.assertAlmostEqual(dev.energy_rate, 18.0)
+        self.assertEqual(dev.energy_rate_source, "sysfs_current_voltage")
+
+    def test_design_voltage_is_not_used_as_a_live_power_measurement(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            battery = self._make_battery_sysfs(root)
+            (battery / "voltage_now").unlink()
+            (battery / "voltage_min_design").write_text("11000000", encoding="utf-8")
+            client = b.UPowerClient.__new__(b.UPowerClient)
+            with patch.object(b, "SYSFS_PS", str(root)):
+                dev = client._read_sysfs_device("BAT0")
+
+        self.assertIsNotNone(dev)
+        self.assertEqual(dev.energy_rate, 0.0)
+        self.assertEqual(dev.energy_rate_source, "unavailable")
 
 
 if __name__ == "__main__":

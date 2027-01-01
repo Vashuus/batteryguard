@@ -173,6 +173,7 @@ class DeviceInfo:
     energy_full: float = 0.0
     energy_full_design: float = 0.0
     energy_rate: float = 0.0
+    energy_rate_source: str = "upower"
     voltage: float = 0.0
     temperature: float = 0.0
     time_to_empty: int = 0
@@ -414,6 +415,9 @@ class UPowerClient:
         dev.charge_full_uah = _read_sysfs_float(os.path.join(base, "charge_full"))
         dev.charge_full_design_uah = _read_sysfs_float(os.path.join(base, "charge_full_design"))
         dev.current_now_ua = _read_sysfs_float(os.path.join(base, "current_now"))
+        voltage_now_uv = _read_sysfs_float(os.path.join(base, "voltage_now"))
+        if voltage_now_uv and voltage_now_uv > 0:
+            dev.voltage = voltage_now_uv / 1_000_000.0
         # Fallback model/vendor/serial/tech/cycles from sysfs if missing
         if not dev.model:
             dev.model = _read_sysfs(os.path.join(base, "model_name")) or ""
@@ -433,13 +437,23 @@ class UPowerClient:
             dev.energy = (dev.charge_now_uah * (dev.voltage * 1_000_000.0)) / 1e12
         if (not dev.energy_full_design or dev.energy_full_design <= 0) and dev.charge_full_design_uah and dev.voltage:
             dev.energy_full_design = (dev.charge_full_design_uah * (dev.voltage * 1_000_000.0)) / 1e12
-        # Compute power rate if missing/near-zero but current is present and discharging/charging
-        if (not dev.energy_rate or dev.energy_rate <= 0.05) and dev.current_now_ua and dev.voltage:
-            rate = (abs(dev.current_now_ua) * (dev.voltage * 1_000_000.0)) / 1e12
-            if rate > 0:
-                # Only override when UPower gives a meaningless pending value
-                if not dev.energy_rate or dev.energy_rate < 0.05:
-                    dev.energy_rate = rate
+        power_now_uw = _read_sysfs_float(os.path.join(base, "power_now"))
+
+        direct_rate: Optional[float] = None
+        direct_source = ""
+        if power_now_uw is not None and abs(power_now_uw) > 50_000:
+            direct_rate = abs(power_now_uw) / 1_000_000.0
+            direct_source = "sysfs_power_now"
+        elif dev.current_now_ua and voltage_now_uv:
+            direct_rate = abs(dev.current_now_ua * voltage_now_uv) / 1e12
+            direct_source = "sysfs_current_voltage"
+        if direct_rate is not None and direct_rate > 0.05:
+            dev.energy_rate = direct_rate
+            dev.energy_rate_source = direct_source
+            if dev.state == STATE_DISCHARGING and dev.energy > 0:
+                dev.time_to_empty = max(int(dev.energy / direct_rate * 3600), 0)
+            elif dev.state in (STATE_CHARGING, STATE_PENDING_CHARGE) and dev.energy_full > dev.energy:
+                dev.time_to_full = max(int((dev.energy_full - dev.energy) / direct_rate * 3600), 0)
 
     def _resolve_sysfs_name(self, dev: DeviceInfo) -> Optional[str]:
         # native_path is often like /sys/devices/.../power_supply/BAT0
@@ -492,7 +506,8 @@ class UPowerClient:
 
         # sysfs: energy_* en uWh, charge_* en uAh, voltage_* en uV,
         # power_now en uW, current_now en uA, temp en decimas de grado.
-        voltage_uv = _read_sysfs_float(os.path.join(base, "voltage_now"))
+        voltage_now_uv = _read_sysfs_float(os.path.join(base, "voltage_now"))
+        voltage_uv = voltage_now_uv
         if voltage_uv is None:
             vmin_uv = _read_sysfs_float(os.path.join(base, "voltage_min_design"))
             voltage_uv = vmin_uv if (vmin_uv is not None and vmin_uv > 1000) else None
@@ -520,12 +535,15 @@ class UPowerClient:
 
         power_uw = _read_sysfs_float(os.path.join(base, "power_now"))
         current_now_ua = _read_sysfs_float(os.path.join(base, "current_now"))
-        if power_uw is not None:
+        if power_uw is not None and abs(power_uw) > 50_000:
             energy_rate = abs(power_uw) / 1_000_000.0
-        elif current_now_ua is not None and voltage_uv is not None:
-            energy_rate = abs(current_now_ua * voltage_uv) / 1e12
+            energy_rate_source = "sysfs_power_now"
+        elif current_now_ua is not None and voltage_now_uv is not None:
+            energy_rate = abs(current_now_ua * voltage_now_uv) / 1e12
+            energy_rate_source = "sysfs_current_voltage"
         else:
             energy_rate = 0.0
+            energy_rate_source = "unavailable"
 
         percentage = 0.0
         if energy_full and energy_full > 0 and energy is not None:
@@ -567,6 +585,7 @@ class UPowerClient:
             energy_full=energy_full or 0.0,
             energy_full_design=energy_full_design or 0.0,
             energy_rate=energy_rate,
+            energy_rate_source=energy_rate_source,
             voltage=voltage,
             temperature=temperature,
             time_to_empty=time_to_empty,

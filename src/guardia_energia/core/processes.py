@@ -9,6 +9,7 @@ reported as unavailable (no kill buttons).
 from __future__ import annotations
 
 import logging
+import math
 import os
 from dataclasses import dataclass
 from typing import Optional
@@ -28,6 +29,33 @@ class ProcessSample:
     cpu_percent: float
     estimated_watts: Optional[float]
     cmdline: str = ""
+    started_at: float = 0.0
+
+    @property
+    def identity(self) -> tuple[int, float]:
+        return (self.pid, self.started_at)
+
+
+def estimate_process_watts(
+    process_cpu_percent: float,
+    total_cpu_percent: float,
+    logical_cpu_count: int,
+    system_watts: Optional[float],
+) -> Optional[float]:
+    """Allocate measured battery power by normalized CPU share; this is not direct metering."""
+    if (
+        system_watts is None
+        or not math.isfinite(system_watts)
+        or system_watts <= 0
+        or total_cpu_percent <= 0
+    ):
+        return None
+    if not math.isfinite(process_cpu_percent) or not math.isfinite(total_cpu_percent):
+        return None
+    cpu_count = max(1, logical_cpu_count)
+    process_share_of_capacity = max(0.0, process_cpu_percent) / cpu_count
+    share = min(process_share_of_capacity / total_cpu_percent, 1.0)
+    return share * system_watts
 
 
 def is_flatpak() -> bool:
@@ -97,7 +125,12 @@ class ProcessMonitor:
         except Exception as e:
             log.debug("Could not import psutil: %s", e)
 
-    def sample(self, system_discharge_watts: Optional[float], limit: int = 8) -> list[ProcessSample]:
+    def sample(
+        self,
+        system_discharge_watts: Optional[float],
+        limit: Optional[int] = 8,
+        include_idle: bool = False,
+    ) -> list[ProcessSample]:
         if not self.available or psutil is None:
             return []
         if not self._primed:
@@ -110,53 +143,49 @@ class ProcessMonitor:
             total_cpu = float(psutil.cpu_percent(interval=None) or 0.0)
         except Exception:
             total_cpu = 0.0
-        # cpu_percent can be >100 on multi-core; normalize by cpu_count
+        # System CPU percent is normalized across logical CPUs.
         cpu_count = psutil.cpu_count(logical=True) or 1
         total_cpu_norm = max(total_cpu, 0.0)  # already percent of total on psutil
-        # Some psutil versions return sum across cores; detect and normalize
-        # If > 100 * 0.95, assume it's per-core sum.
         if total_cpu_norm > 100.0 * 1.05:
             total_cpu_norm = total_cpu_norm / cpu_count
 
         samples: list[ProcessSample] = []
-        for proc in psutil.process_iter(attrs=["pid", "name", "cmdline"]):
+        for proc in psutil.process_iter(attrs=["pid", "name", "cmdline", "create_time"]):
             try:
-                cpu = float(proc.cpu_percent(interval=None) or 0.0)
+                process_cpu = float(proc.cpu_percent(interval=None) or 0.0)
             except Exception:
                 continue
-            if cpu <= 0.0:
+            if process_cpu <= 0.0 and not include_idle:
                 continue
-            # Normalize per-proc the same way
-            cpu_norm = cpu
-            if cpu_norm > 100.0 * 1.05:
-                cpu_norm = cpu_norm / cpu_count
-            est_w: Optional[float] = None
-            if system_discharge_watts and system_discharge_watts > 0 and total_cpu_norm > 0.5:
-                share = min(max(cpu_norm / total_cpu_norm, 0.0), 1.0)
-                est_w = share * system_discharge_watts
-            elif system_discharge_watts and system_discharge_watts > 0 and total_cpu_norm <= 0.5:
-                # low total cpu reading: avoid wild numbers, show N/A-ish by leaving None
-                est_w = None
+            est_w = estimate_process_watts(
+                process_cpu,
+                total_cpu_norm,
+                cpu_count,
+                system_discharge_watts,
+            )
             name = ""
             cmdline = ""
+            started_at = 0.0
             try:
                 info = proc.info
                 name = str(info.get("name") or "") or f"PID {proc.pid}"
                 cmd = info.get("cmdline") or []
                 if isinstance(cmd, list):
                     cmdline = " ".join(cmd)
+                started_at = float(info.get("create_time") or 0.0)
             except Exception:
                 name = name or f"PID {proc.pid}"
             samples.append(ProcessSample(
                 pid=int(proc.pid),
                 name=name,
-                cpu_percent=cpu_norm,
+                cpu_percent=process_cpu,
                 estimated_watts=est_w,
                 cmdline=cmdline,
+                started_at=started_at,
             ))
 
         samples.sort(key=lambda s: (s.estimated_watts or 0.0, s.cpu_percent), reverse=True)
-        return samples[:limit]
+        return samples if limit is None else samples[:limit]
 
     def terminate(self, pid: int) -> tuple[bool, str]:
         if not self.available or psutil is None:

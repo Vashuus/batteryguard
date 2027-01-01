@@ -96,3 +96,40 @@ class TestProcesses(unittest.TestCase):
             mon = proc.ProcessMonitor()
             self.assertFalse(mon.available)
             self.assertEqual(mon.reason_code, "no_psutil")
+
+    def test_estimated_watts_normalize_process_cpu_across_logical_cpus(self):
+        watts = proc.estimate_process_watts(
+            process_cpu_percent=100.0,
+            total_cpu_percent=50.0,
+            logical_cpu_count=8,
+            system_watts=20.0,
+        )
+        self.assertAlmostEqual(watts or 0.0, 5.0)
+
+    def test_process_sample_uses_same_cpu_scale_as_system(self):
+        processes = []
+        for pid in (101, 102):
+            process = MagicMock()
+            process.pid = pid
+            process.cpu_percent.return_value = 100.0
+            process.info = {
+                "name": f"worker-{pid}",
+                "cmdline": [],
+                "create_time": float(pid),
+            }
+            processes.append(process)
+
+        mock_psutil = MagicMock()
+        mock_psutil.cpu_percent.return_value = 50.0
+        mock_psutil.cpu_count.return_value = 8
+        mock_psutil.process_iter.return_value = processes
+        with patch.object(proc, "psutil", mock_psutil), \
+             patch.object(proc, "process_monitoring_available", return_value=(True, "", "ok")):
+            monitor = proc.ProcessMonitor()
+            monitor._primed = True
+            samples = monitor.sample(20.0, limit=None, include_idle=True)
+
+        self.assertEqual(len(samples), 2)
+        self.assertAlmostEqual(samples[0].estimated_watts or 0.0, 5.0)
+        self.assertAlmostEqual(samples[1].estimated_watts or 0.0, 5.0)
+        self.assertNotEqual(samples[0].identity, samples[1].identity)
